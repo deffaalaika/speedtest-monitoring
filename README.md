@@ -4,14 +4,19 @@ A small, always-on internet speed monitor. It runs a speed test on a schedule, c
 
 ![Dashboard](docs/dashboard.png)
 
-*The screenshot uses generated demo data.*
+*Default view (last 48 hours). All screenshots use generated demo data.*
+
+![30-day view with the Issues only filter](docs/dashboard-30d.png)
+
+*The same page switched to 30 days, with the history table filtered to issues.*
 
 Providers sell "up to 300 Mbps". This tells you what you actually get, when it dips, and gives you timestamps and numbers to show your ISP when it does.
 
 ## Features
 
 - **Scheduled tests** with the official Ookla Speedtest CLI, every 5 to 60 minutes (30 by default).
-- **One-page dashboard** (dark, no external requests, works offline) with live download, upload and ping, a 48-hour chart with anomaly markers, stats, a countdown to the next test, and paginated history.
+- **One-page dashboard** (dark, no external requests, works offline) with live download, upload and ping, charts with anomaly markers, stats, a countdown to the next test, and paginated history.
+- **Change the time range in the browser.** One click switches between 6 h, 24 h, 48 h, 3 d, 7 d, 14 d and 30 d. Charts, stats and tables all follow, and your choice is remembered. The tests table can be filtered (all, issues only, failed only) and sorted (newest, oldest, slowest download, slowest upload, highest ping).
 - **Email alerts** when speed drops abnormally, with a "back to normal" email when it recovers.
 - **Few false alarms.** A bad result is retested before anyone is emailed (details below).
 - **Tiny footprint.** Pure Go, about 15 MB of RAM, about 0% CPU between tests, and a single 10 MB binary with the UI embedded. SQLite is bundled, so there is no CGO and no external database.
@@ -151,7 +156,7 @@ Everything is an environment variable or a line in `.env`. Real environment vari
 | `PLAN_MBPS` | `300` | Your advertised speed, used for the plan line and percentages |
 | `INTERVAL_MIN` | `30` | Minutes between tests, clamped to 5 to 60 |
 | `STORE_DAYS` | `30` | How long history is kept |
-| `DISPLAY_H` | `48` | Time range of the dashboard charts |
+| `DISPLAY_H` | `48` | Default time range when the dashboard is opened for the first time. Afterwards the buttons in the page decide |
 | `PORT`, `BIND` | `8765`, `127.0.0.1` | Dashboard address |
 | `ALLOWED_HOSTS` | none | Extra allowed `Host` headers (comma separated) |
 | `MIN_DOWN`, `MIN_UP` | `100` | Hard floors in Mbps |
@@ -183,9 +188,11 @@ The dashboard is a thin client over a small JSON API.
 
 | Endpoint | Returns |
 |----------|---------|
-| `GET /api/data` | Dashboard window (last `DISPLAY_H` hours), baseline, stats, schedule state |
-| `GET /api/tests?limit=15&offset=0` | Full history, newest first (limit is at most 100) |
-| `GET /api/events?limit=10&offset=0` | Alert and anomaly log, newest first |
+| `GET /api/data?hours=48` | Rows for the chosen range, baseline, stats, schedule state. `hours` is clamped to 1 h .. `STORE_DAYS`, default `DISPLAY_H` |
+| `GET /api/tests?limit=15&offset=0` | History (limit is at most 100). Optional: `hours=` range, `status=issues\|failed`, `sort=newest\|oldest\|down\|up\|ping` |
+| `GET /api/events?limit=10&offset=0` | Alert and anomaly log. Optional: `hours=`, `sort=newest\|oldest` |
+
+JSON responses are gzip-compressed when the client supports it, which keeps a 30-day view small over mobile data.
 
 ## Data
 

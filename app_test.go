@@ -1,11 +1,13 @@
 package main
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 )
@@ -163,5 +165,110 @@ func TestHTTP(t *testing.T) {
 	json.Unmarshal(get("/api/data", "localhost").Body.Bytes(), &data)
 	if data.OKCount != 40 || len(data.Rows) != 40 {
 		t.Errorf("api/data: ok=%d rows=%d", data.OKCount, len(data.Rows))
+	}
+}
+
+func TestRangeFilterAndSort(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now().Unix()
+	// 10 days of hourly tests: newest 5 days fast, older ones slow; one failure and one flagged blip
+	for i := 0; i < 240; i++ {
+		d := 265.0
+		if i < 120 {
+			d = 150
+		}
+		a.saveTest(Test{TS: now - 1800 - int64(239-i)*3600, OK: 1, Down: f(d + float64(i%7)), Up: f(280), Ping: f(5), Server: "s"})
+	}
+	a.saveTest(Test{TS: now - 100, OK: 0, Err: "timeout"})
+	a.saveTest(Test{TS: now - 200, OK: 1, Down: f(60), Up: f(280), Ping: f(5), Flag: "anomaly"})
+	h := a.handler()
+	get := func(path string, v any) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = "localhost"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if v != nil {
+			if err := json.Unmarshal(rec.Body.Bytes(), v); err != nil {
+				t.Fatalf("%s: %v", path, err)
+			}
+		}
+		return rec
+	}
+	type pageT struct {
+		Total int    `json:"total"`
+		Rows  []Test `json:"rows"`
+	}
+
+	var p pageT
+	get("/api/tests?limit=100&hours=24", &p) // last 24 h: 24 hourly + 2 extra
+	if p.Total != 26 {
+		t.Errorf("hours=24 -> %d rows, want 26", p.Total)
+	}
+	get("/api/tests?limit=100&hours=100000", &p) // clamped to STORE_DAYS (30), so everything
+	if p.Total != 242 {
+		t.Errorf("huge range -> %d rows, want 242", p.Total)
+	}
+	get("/api/tests?status=issues&limit=100", &p)
+	if p.Total != 2 {
+		t.Errorf("status=issues -> %d, want 2", p.Total)
+	}
+	get("/api/tests?status=failed", &p)
+	if p.Total != 1 || p.Rows[0].OK != 0 {
+		t.Errorf("status=failed -> %+v", p)
+	}
+	get("/api/tests?sort=down&limit=3", &p) // slowest download first, failed tests (NULL) last
+	if len(p.Rows) != 3 || *p.Rows[0].Down != 60 {
+		t.Errorf("sort=down first row: %+v", p.Rows)
+	}
+	get("/api/tests?sort=oldest&limit=1", &p)
+	if p.Rows[0].TS >= now-239*3600+1 {
+		t.Errorf("sort=oldest returned a recent row: %d", p.Rows[0].TS)
+	}
+	get("/api/tests?"+url.Values{"sort": {"ts; DROP TABLE tests"}, "status": {"x'"}}.Encode(), &p) // unknown values fall back to defaults
+	if p.Total != 242 {
+		t.Errorf("garbage params changed the result: %d", p.Total)
+	}
+
+	var data struct {
+		Retention float64 `json:"retention"`
+		Store     float64 `json:"store"`
+		Total     int     `json:"total"`
+	}
+	get("/api/data", &data) // default window = DISPLAY_H (48 h)
+	if data.Retention != 48*3600 || data.Total != 50 {
+		t.Errorf("default window: retention=%v total=%d, want 48h / 50", data.Retention, data.Total)
+	}
+	get("/api/data?hours=168", &data)
+	if data.Retention != 168*3600 || data.Total != 170 {
+		t.Errorf("7 days: retention=%v total=%d, want 168h / 170", data.Retention, data.Total)
+	}
+	get("/api/data?hours=99999", &data)
+	if data.Retention != data.Store {
+		t.Errorf("range must be clamped to the store: %v vs %v", data.Retention, data.Store)
+	}
+	get("/api/data?hours=-5", &data)
+	if data.Retention != 48*3600 {
+		t.Errorf("invalid range should fall back to default, got %v", data.Retention)
+	}
+}
+
+func TestGzipAPI(t *testing.T) {
+	a := newTestApp(t)
+	seed(a, 50)
+	req := httptest.NewRequest(http.MethodGet, "/api/data", nil)
+	req.Host = "localhost"
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	a.handler().ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatal("response not gzipped")
+	}
+	zr, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	if err := json.NewDecoder(zr).Decode(&v); err != nil || v["plan"] == nil {
+		t.Fatalf("gzipped body is not valid JSON: %v", err)
 	}
 }

@@ -1,13 +1,16 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -35,8 +38,18 @@ func statOf(v []float64) *stat {
 	return &s
 }
 
-func (a *App) apiData() map[string]any {
-	rows := a.testsSince(time.Now().Add(-a.cfg.Display))
+// rangeOf reads the ?hours= query parameter (any positive number, e.g. 6, 48 or 240).
+// Values are clamped to [1 hour, STORE_DAYS]; def is used when the parameter is absent or invalid.
+func (a *App) rangeOf(r *http.Request, def time.Duration) time.Duration {
+	h, err := strconv.ParseFloat(r.URL.Query().Get("hours"), 64)
+	if err != nil || h <= 0 {
+		return def
+	}
+	return min(max(time.Duration(h*float64(time.Hour)), time.Hour), a.cfg.Store)
+}
+
+func (a *App) apiData(window time.Duration) map[string]any {
+	rows := a.testsSince(time.Now().Add(-window))
 	var d, u, p []float64
 	for _, r := range rows {
 		if r.OK == 1 && r.Down != nil {
@@ -54,7 +67,8 @@ func (a *App) apiData() map[string]any {
 		"now":       float64(time.Now().UnixNano()) / 1e9,
 		"plan":      a.cfg.Plan,
 		"interval":  a.cfg.Interval.Seconds(),
-		"retention": a.cfg.Display.Seconds(),
+		"retention": window.Seconds(), // the range actually served (after clamping)
+		"store":     a.cfg.Store.Seconds(),
 		"running":   st.Running,
 		"next_run":  unix(st.NextRun),
 		"retest_at": unix(st.RetestAt),
@@ -68,7 +82,9 @@ func (a *App) apiData() map[string]any {
 }
 
 // page returns one page of the whole stored history (newest first), not just the dashboard window.
-func (a *App) page(r *http.Request, table, order string, scan func(rowScanner) (any, error)) map[string]any {
+// Optional filters: hours (range), status=issues|failed (tests only), sort (tests: newest, oldest,
+// down, up, ping; events: newest, oldest). Sort and status values are whitelisted, never interpolated.
+func (a *App) page(r *http.Request, table string, scan func(rowScanner) (any, error)) map[string]any {
 	clamp := func(key string, def, hi int) int {
 		n, err := strconv.Atoi(r.URL.Query().Get(key))
 		if err != nil {
@@ -77,13 +93,33 @@ func (a *App) page(r *http.Request, table, order string, scan func(rowScanner) (
 		return min(max(n, 0), hi)
 	}
 	limit, offset := max(clamp("limit", 15, 100), 1), clamp("offset", 0, 10_000_000)
-	var total int
-	a.db.QueryRow("SELECT COUNT(*) FROM " + table).Scan(&total)
+
+	where := "ts>=?"
+	args := []any{time.Now().Add(-a.rangeOf(r, a.cfg.Store)).Unix()}
+	sorts := map[string]string{"newest": "ts DESC", "oldest": "ts ASC"}
 	cols := "ts,kind,msg"
 	if table == "tests" {
 		cols = testCols
+		sorts["down"], sorts["up"], sorts["ping"] = "down IS NULL, down ASC", "up IS NULL, up ASC", "ping IS NULL, ping DESC"
+		switch r.URL.Query().Get("status") {
+		case "issues":
+			where += " AND (ok=0 OR COALESCE(flag,'')<>'')"
+		case "failed":
+			where += " AND ok=0"
+		}
 	}
-	rows, err := a.db.Query(fmt.Sprintf("SELECT %s FROM %s ORDER BY %s LIMIT ? OFFSET ?", cols, table, order), limit, offset)
+	order, ok := sorts[r.URL.Query().Get("sort")]
+	if !ok {
+		order = sorts["newest"]
+	}
+	if table == "events" {
+		order += ", id " + strings.Fields(order)[1]
+	}
+
+	var total int
+	a.db.QueryRow("SELECT COUNT(*) FROM "+table+" WHERE "+where, args...).Scan(&total)
+	rows, err := a.db.Query(fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT ? OFFSET ?", cols, table, where, order),
+		append(args, limit, offset)...)
 	out := []any{}
 	if err == nil {
 		defer rows.Close()
@@ -109,18 +145,41 @@ func (a *App) handler() http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(index)
 	})
-	mux.HandleFunc("GET /api/data", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.apiData()) })
+	mux.HandleFunc("GET /api/data", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.apiData(a.rangeOf(r, a.cfg.Display))) })
 	mux.HandleFunc("GET /api/tests", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, a.page(r, "tests", "ts DESC", func(s rowScanner) (any, error) { return scanTest(s) }))
+		writeJSON(w, a.page(r, "tests", func(s rowScanner) (any, error) { return scanTest(s) }))
 	})
 	mux.HandleFunc("GET /api/events", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, a.page(r, "events", "ts DESC, id DESC", func(s rowScanner) (any, error) {
+		writeJSON(w, a.page(r, "events", func(s rowScanner) (any, error) {
 			var e Event
 			err := s.Scan(&e.TS, &e.Kind, &e.Msg)
 			return e, err
 		}))
 	})
-	return a.guard(mux)
+	return a.guard(gzipAPI(mux))
+}
+
+type gzipWriter struct {
+	http.ResponseWriter
+	io.Writer
+}
+
+func (g gzipWriter) Write(b []byte) (int, error) { return g.Writer.Write(b) }
+
+// gzipAPI compresses JSON responses. A 30-day range is ~1,400 rows, which shrinks about 10x,
+// and that matters when the dashboard is opened over a mobile connection.
+func gzipAPI(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") || !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+		zw := gzip.NewWriter(w)
+		defer zw.Close()
+		next.ServeHTTP(gzipWriter{w, zw}, r)
+	})
 }
 
 // guard rejects requests whose Host header is not allow-listed (blocks DNS rebinding)
