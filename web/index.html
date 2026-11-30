@@ -86,6 +86,39 @@ button:focus-visible,select:focus-visible{outline:2px solid #3b5a8a;outline-offs
 .empty{color:var(--faint);padding:14px 0;font-size:13px}
 #off{display:none;margin-top:14px;padding:8px 12px;border:1px solid #4a2a2a;background:#1a1010;color:#ffb0b0;border-radius:6px;font-size:13px}
 
+/* Desktop: two panes side by side, fits viewport, no page scroll */
+@media(min-width:1100px) and (min-height:680px){
+  html,body{height:100%;overflow:hidden}
+  .wrap{max-width:1760px;height:100vh;display:flex;flex-direction:column;padding:18px 28px 20px}
+  header{padding-bottom:14px}
+  .main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.55fr) minmax(400px,1fr);gap:0 32px}
+  .left,.right{min-height:0;display:flex;flex-direction:column}
+  .right{border-left:1px solid var(--line);padding-left:32px}
+  .hero>div{padding:16px 20px 14px 0}
+  .hero>div+div{padding-left:20px}
+  .big{font-size:42px;margin:6px 0 0}
+  .big small{font-size:13px}
+  .sub{min-height:0;font-size:12px}
+  .bar{margin-top:8px}
+  .toolbar{padding-top:12px}
+  section{padding-top:14px}
+  .left section.fill{flex:1;min-height:0;display:flex;flex-direction:column}
+  .left section.fill.sp{flex:3}
+  .left section.fill.pp{flex:1}
+  .left .chartbox{flex:1;min-height:0}
+  .left .chartbox canvas{position:absolute;inset:0}
+  .stats{margin-top:12px}
+  .stats>div{padding:10px 12px 0 0}
+  .right section{flex:1;min-height:0;display:flex;flex-direction:column;padding-top:14px}
+  .right section:first-child{flex:3;padding-top:0}
+  .right section:last-child{flex:2}
+  .scroll{flex:1;min-height:0;overflow:auto}
+  .scroll thead th{position:sticky;top:0;background:var(--bg);z-index:1}
+  .pager{padding-top:8px}
+}
+@media(min-width:1100px) and (min-height:680px) and (max-width:1599px){
+  .right .hide-s{display:none}
+}
 @media(max-width:860px){
   .hero{grid-template-columns:1fr}
   .hero>div,.hero>div+div{padding:20px 0;border-left:0;border-bottom:1px solid var(--line)}
@@ -109,6 +142,8 @@ button:focus-visible,select:focus-visible{outline:2px solid #3b5a8a;outline-offs
   </header>
   <div id="off">Monitor not responding. This page will reconnect automatically.</div>
 
+  <div class="main">
+  <div class="left">
   <div class="hero">
     <div>
       <div class="label"><i class="sw" style="background:var(--down)"></i>Download</div>
@@ -135,7 +170,7 @@ button:focus-visible,select:focus-visible{outline:2px solid #3b5a8a;outline-offs
     <span class="hint">Charts, stats and tables follow this range</span>
   </div>
 
-  <section>
+  <section class="fill sp">
     <div class="sh">
       <h2 id="ttl">Speed</h2>
       <div class="legend"><span><b style="background:var(--down)"></b>Download</span><span><b style="background:var(--up)"></b>Upload</span><span><b style="background:var(--bad)"></b>Anomaly</span></div>
@@ -143,14 +178,16 @@ button:focus-visible,select:focus-visible{outline:2px solid #3b5a8a;outline-offs
     <div class="chartbox"><canvas id="cSpeed" data-h="300" style="height:300px"></canvas><div id="tip"></div></div>
   </section>
 
-  <section>
+  <section class="fill pp">
     <div class="sh"><h2>Ping</h2><div class="legend"><span><b style="background:var(--ping)"></b>Latency (ms)</span></div></div>
     <div class="chartbox"><canvas id="cPing" data-h="110" style="height:110px"></canvas></div>
   </section>
 
   <div class="stats" id="stats"></div>
 
-  <div class="cols">
+  </div>
+
+  <div class="right">
     <section>
       <div class="sh"><h2>Test history</h2></div>
       <div class="filters">
@@ -167,17 +204,18 @@ button:focus-visible,select:focus-visible{outline:2px solid #3b5a8a;outline-offs
           <option value="ping">Highest ping</option>
         </select>
       </div>
-      <table>
+      <div class="scroll"><table>
         <thead><tr><th>Time</th><th>Down</th><th>Up</th><th>Ping</th><th class="srv hide-s">Server</th><th></th></tr></thead>
         <tbody id="rows"></tbody>
-      </table>
+      </table></div>
       <div class="pager" id="pgT"></div>
     </section>
     <section>
       <div class="sh"><h2>Events</h2></div>
-      <ul class="ev" id="events"></ul>
+      <div class="scroll"><ul class="ev" id="events"></ul></div>
       <div class="pager" id="pgE"></div>
     </section>
+  </div>
   </div>
 </div>
 
@@ -295,7 +333,7 @@ async function loadTests() {
       const tag = !t.ok ? 'failed' : t.flag === 'anomaly' ? 'anomaly' : t.flag === 'suspect' ? 'blip' : '';
       return t.ok
         ? `<tr class="${cls} mono"><td>${dm(t.ts)}</td><td>${f(t.down)}</td><td>${f(t.up)}</td><td>${f(t.ping)}</td><td class="srv hide-s" style="font-family:var(--sans)">${esc(t.server)}</td><td>${tag ? `<span class="tag">${tag}</span>` : ''}</td></tr>`
-        : `<tr class="bad mono"><td>${dm(t.ts)}</td><td colspan="3" style="text-align:left">${esc(t.err)}</td><td class="hide-s"></td><td><span class="tag">failed</span></td></tr>`;
+        : `<tr class="bad mono"><td>${dm(t.ts)}</td><td colspan="3" style="text-align:left;white-space:normal;word-break:break-word">${esc(t.err)}</td><td class="hide-s"></td><td><span class="tag">failed</span></td></tr>`;
     }).join('') || `<tr><td colspan="6" class="empty">${$('#fStatus').value ? 'No matching tests in this range.' : 'No data yet.'}</td></tr>`;
     pager($('#pgT'), p, r.total, loadTests);
   } catch (e) {}
@@ -332,7 +370,8 @@ function niceStep(max, n) {
 }
 
 function chart(canvas, series, o) {
-  const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = +canvas.dataset.h;
+  const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, fill = matchMedia('(min-width:1100px) and (min-height:680px)').matches,
+    H = fill ? Math.max(70, canvas.parentElement.clientHeight) : +canvas.dataset.h;
   canvas.style.height = H + 'px';
   canvas.width = W * dpr; canvas.height = H * dpr;
   const c = canvas.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
