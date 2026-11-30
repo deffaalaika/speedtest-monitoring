@@ -177,8 +177,36 @@ func (a *App) buildMail(kind mailKind, t Test, reasons []string, base *Baseline,
 	return subject, text, h.String()
 }
 
+func newMsgID() string {
+	b := make([]byte, 8)
+	rand.Read(b)
+	return fmt.Sprintf("<%s@speedtest-monitoring>", hex.EncodeToString(b))
+}
+
+// threadFor decides subject and Message-ID headers so that every alert, reminder and recovery
+// mail sent on the same calendar day lands in one conversation in Gmail and other clients.
+// All mails of a day share one subject, and replies point at the day's first mail via References.
+// A new day starts a new thread.
+func (a *App) threadFor(kind mailKind, defSubject string) (subject, msgID, root string) {
+	msgID = newMsgID()
+	if kind == kindTest {
+		return defSubject, msgID, ""
+	}
+	now := time.Now()
+	day := now.Format("2006-01-02")
+	if root, subject = a.kvGet("mail_thread", ""), a.kvGet("mail_subject", ""); root != "" && subject != "" && a.kvGet("mail_day", "") == day {
+		return subject, msgID, root
+	}
+	subject = "[Speedtest] Internet alerts · " + now.Format("Mon 02 Jan")
+	a.kvSet("mail_thread", msgID)
+	a.kvSet("mail_subject", subject)
+	a.kvSet("mail_day", day)
+	return subject, msgID, msgID
+}
+
 // sendMail delivers one multipart/alternative message over SMTP (implicit TLS on 465, STARTTLS otherwise).
-func (a *App) sendMail(subject, text, body string) error {
+// root is the Message-ID of the first mail of the conversation ("" or equal to msgID for the first mail).
+func (a *App) sendMail(subject, text, body, msgID, root string) error {
 	c := a.cfg
 	if c.SMTPUser == "" || c.SMTPPass == "" {
 		return errors.New("SMTP_USER / SMTP_PASS not set in .env")
@@ -187,15 +215,20 @@ func (a *App) sendMail(subject, text, body string) error {
 	to := mail.Address{Address: c.AlertTo}
 
 	var msg bytes.Buffer
-	idb := make([]byte, 8)
-	rand.Read(idb)
+	if msgID == "" {
+		msgID = newMsgID()
+	}
 	mw := multipart.NewWriter(&msg)
 	hdr := func(k, v string) { fmt.Fprintf(&msg, "%s: %s\r\n", k, v) }
 	hdr("From", from.String())
 	hdr("To", to.String())
 	hdr("Subject", mime.QEncoding.Encode("utf-8", subject))
 	hdr("Date", time.Now().Format(time.RFC1123Z))
-	hdr("Message-ID", fmt.Sprintf("<%s@speedtest-monitoring>", hex.EncodeToString(idb)))
+	hdr("Message-ID", msgID)
+	if root != "" && root != msgID {
+		hdr("In-Reply-To", root)
+		hdr("References", root)
+	}
 	hdr("MIME-Version", "1.0")
 	hdr("Content-Type", "multipart/alternative; boundary="+mw.Boundary())
 	msg.WriteString("\r\n")
@@ -263,7 +296,9 @@ func (a *App) sendMail(subject, text, body string) error {
 // queueMail stores the mail in the outbox first so it survives an offline moment, then tries to send.
 func (a *App) queueMail(kind mailKind, t Test, reasons []string, base *Baseline, since int64) {
 	subject, text, body := a.buildMail(kind, t, reasons, base, since)
-	a.db.Exec("INSERT INTO outbox(created,subject,text,html) VALUES(?,?,?,?)", time.Now().Unix(), subject, text, body)
+	subject, msgID, root := a.threadFor(kind, subject)
+	a.db.Exec("INSERT INTO outbox(created,subject,text,html,msg_id,thread_id) VALUES(?,?,?,?,?,?)",
+		time.Now().Unix(), subject, text, body, msgID, root)
 	label := strings.ToUpper(string(kind[:1])) + string(kind[1:])
 	detail := ": test failed / connection down"
 	if t.OK == 1 && t.Down != nil {
@@ -279,24 +314,24 @@ func (a *App) flushOutbox(force bool) {
 		return
 	}
 	a.lastFlush = time.Now()
-	rows, err := a.db.Query("SELECT id,subject,text,html FROM outbox ORDER BY id")
+	rows, err := a.db.Query("SELECT id,subject,text,html,COALESCE(msg_id,''),COALESCE(thread_id,'') FROM outbox ORDER BY id")
 	if err != nil {
 		return
 	}
 	type item struct {
-		id                 int64
-		subject, text, htm string
+		id                            int64
+		subject, text, htm, msg, root string
 	}
 	var queue []item
 	for rows.Next() {
 		var it item
-		if rows.Scan(&it.id, &it.subject, &it.text, &it.htm) == nil {
+		if rows.Scan(&it.id, &it.subject, &it.text, &it.htm, &it.msg, &it.root) == nil {
 			queue = append(queue, it)
 		}
 	}
 	rows.Close()
 	for _, it := range queue {
-		if err := a.sendMail(it.subject, it.text, it.htm); err != nil {
+		if err := a.sendMail(it.subject, it.text, it.htm, it.msg, it.root); err != nil {
 			a.log.Warn("sending mail failed, will retry", "err", err)
 			return
 		}

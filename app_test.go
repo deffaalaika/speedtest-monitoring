@@ -81,6 +81,55 @@ func TestAlertStateMachine(t *testing.T) {
 	}
 }
 
+func TestMailsOfTheSameDayShareAThread(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.SMTPUser = "" // keep mails queued
+	bad := Test{TS: time.Now().Unix(), OK: 1, Down: f(40), Up: f(280), Ping: f(5)}
+	good := Test{TS: time.Now().Unix() + 60, OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
+	a.handleState(true, bad, []string{"x"}, nil)
+	a.handleState(false, good, nil, nil)
+	// a second incident later the same day: cooldown would hold the mail back, so lift it
+	a.kvSet("last_alert_ts", int64(0))
+	a.handleState(true, bad, []string{"x"}, nil)
+
+	rows, err := a.db.Query("SELECT subject, msg_id, thread_id FROM outbox ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var subjects, ids, roots []string
+	for rows.Next() {
+		var s, m, r string
+		rows.Scan(&s, &m, &r)
+		subjects, ids, roots = append(subjects, s), append(ids, m), append(roots, r)
+	}
+	if len(subjects) != 3 {
+		t.Fatalf("got %d mails, want alert + recovery + second alert", len(subjects))
+	}
+	for i := range subjects {
+		if subjects[i] != subjects[0] {
+			t.Errorf("subjects differ, Gmail would split the thread: %q vs %q", subjects[i], subjects[0])
+		}
+		if roots[i] != ids[0] {
+			t.Errorf("mail %d: thread root should be the day's first mail %q, got %q", i, ids[0], roots[i])
+		}
+	}
+	if ids[0] == ids[1] || ids[1] == ids[2] {
+		t.Error("each mail needs its own Message-ID")
+	}
+
+	// next day -> brand new thread
+	a.kvSet("mail_day", "2000-01-01")
+	a.kvSet("last_alert_ts", int64(0))
+	a.kvSet("alert_active", "")
+	a.handleState(true, bad, []string{"x"}, nil)
+	var newRoot, newID string
+	a.db.QueryRow("SELECT msg_id, thread_id FROM outbox ORDER BY id DESC LIMIT 1").Scan(&newID, &newRoot)
+	if newRoot == ids[0] || newRoot != newID {
+		t.Errorf("a new day should start a fresh thread, got root %q (old %q)", newRoot, ids[0])
+	}
+}
+
 func TestHTTP(t *testing.T) {
 	a := newTestApp(t)
 	seed(a, 40)

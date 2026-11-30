@@ -46,6 +46,8 @@ Because the baseline is *your own recent median*, the thresholds follow your lin
 
 Alert emails are rate-limited. There is at least 60 minutes between alerts and a reminder every 6 hours if the problem continues. If the internet itself is down, the email waits in a local outbox and is sent when the connection returns.
 
+All alert, reminder and recovery emails sent on the same day share one subject (`[Speedtest] Internet alerts · Mon 30 Nov`) and are linked with `In-Reply-To` / `References` headers, so Gmail and other clients show them as **one conversation per day** instead of a pile of separate messages. A new day starts a new thread.
+
 An alert email includes what failed and why, current speed against your normal speed against your plan, the server and ISP, and your last 10 results.
 
 ## Quick start
@@ -171,7 +173,7 @@ A full speed test saturates your line for about 30 seconds. On a 300 Mbps connec
 ```
 speedtest-monitoring              run the monitor and dashboard
 speedtest-monitoring once         run one test, print the JSON result, store nothing
-speedtest-monitoring test-mail    send a sample alert to verify SMTP settings
+speedtest-monitoring test-mail    send a sample alert + recovery pair to verify SMTP and threading
 speedtest-monitoring version
 ```
 

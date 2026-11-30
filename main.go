@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 )
 
 var version = "dev"
@@ -55,22 +56,33 @@ func main() {
 	a.run(ctx)
 }
 
+// testMail sends a sample incident (an alert followed by its recovery) so you can check both
+// SMTP settings and how your mail client groups the two into one conversation.
 func (a *App) testMail() {
-	t := Test{TS: 0, OK: 1}
-	if recent := a.recentTests(1); len(recent) == 1 && recent[0].OK == 1 {
-		t = recent[0]
-	} else {
-		d, u, p := 121.0, 88.0, 24.0
-		t.Down, t.Up, t.Ping, t.Server = &d, &u, &p, "example"
-	}
+	d, u, p := 121.0, 88.0, 24.0
+	bad := Test{TS: time.Now().Unix(), OK: 1, Down: &d, Up: &u, Ping: &p, Server: "example", ISP: "example"}
+	d2, u2, p2 := 262.0, 281.0, 5.0
+	good := Test{TS: bad.TS + 60, OK: 1, Down: &d2, Up: &u2, Ping: &p2, Server: "example", ISP: "example"}
 	base := a.baseline()
 	if base == nil {
 		base = &Baseline{Down: 260, Up: 270, Ping: 10}
 	}
-	subject, text, body := a.buildMail(kindTest, t, []string{"This is a test email, not a real anomaly"}, base, 0)
-	if err := a.sendMail(subject, text, body); err != nil {
-		fmt.Fprintln(os.Stderr, "send failed:", err)
-		os.Exit(1)
+	subject := "[Speedtest] Test incident · " + time.Now().Format("02 Jan 15:04:05")
+	root := newMsgID()
+	for _, m := range []struct {
+		kind    mailKind
+		t       Test
+		reasons []string
+		id      string
+	}{
+		{kindAlert, bad, []string{"This is a test, not a real anomaly"}, root},
+		{kindRecovery, good, nil, newMsgID()},
+	} {
+		_, text, body := a.buildMail(m.kind, m.t, m.reasons, base, bad.TS)
+		if err := a.sendMail(subject, text, body, m.id, root); err != nil {
+			fmt.Fprintln(os.Stderr, "send failed:", err)
+			os.Exit(1)
+		}
 	}
-	fmt.Println("sent to", a.cfg.AlertTo)
+	fmt.Println("sent 2 mails (alert + recovery, one thread) to", a.cfg.AlertTo)
 }

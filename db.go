@@ -65,6 +65,9 @@ func openDB(dir string) (*sql.DB, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
+	// Columns added after the first release; errors just mean "already there".
+	db.Exec("ALTER TABLE outbox ADD COLUMN msg_id TEXT")
+	db.Exec("ALTER TABLE outbox ADD COLUMN thread_id TEXT")
 	return db, nil
 }
 
