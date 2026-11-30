@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Speedtest Monitoring</title>
+<style>
+:root{
+  --bg:#0b0d11; --panel:#11141a; --line:#1e232c; --text:#e5e8ee; --mute:#8590a2; --faint:#566074;
+  --down:#5fd3c4; --up:#f0b255; --ping:#9aa8ff; --bad:#ff6b6b; --good:#56d28a; --warn:#f0b255;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html{background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 var(--sans);-webkit-font-smoothing:antialiased}
+.wrap{max-width:1120px;margin:0 auto;padding:28px 24px 56px}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding-bottom:22px;border-bottom:1px solid var(--line)}
+h1{font-size:15px;font-weight:600;margin:0;letter-spacing:.01em}
+h1 span{color:var(--faint);font-weight:400;margin-left:10px}
+.status{display:flex;align-items:center;gap:18px;color:var(--mute);font-size:13px}
+.pill{display:inline-flex;align-items:center;gap:8px;color:var(--text)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good)}
+.dot.bad{background:var(--bad)} .dot.warn{background:var(--warn)}
+.dot.run{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.25}}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+.hero{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line)}
+.hero>div{padding:28px 28px 26px 0}
+.hero>div+div{padding-left:28px;border-left:1px solid var(--line)}
+.label{font-size:12px;color:var(--mute);letter-spacing:.06em;text-transform:uppercase;display:flex;align-items:center;gap:8px}
+.sw{width:8px;height:2px;border-radius:1px}
+.big{font-size:60px;font-weight:500;letter-spacing:-.03em;line-height:1.05;margin:10px 0 2px;font-variant-numeric:tabular-nums}
+.big small{font-size:15px;font-weight:400;color:var(--mute);letter-spacing:0;margin-left:6px}
+.sub{color:var(--mute);font-size:13px;min-height:19px}
+.bar{height:3px;background:var(--line);border-radius:2px;margin-top:14px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:2px;width:0;transition:width .5s}
+
+section{padding-top:28px}
+.sh{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px;gap:12px;flex-wrap:wrap}
+.sh h2{font-size:13px;font-weight:600;margin:0;letter-spacing:.02em}
+.legend{display:flex;gap:16px;color:var(--mute);font-size:12px}
+.legend b{display:inline-block;width:10px;height:2px;margin-right:6px;vertical-align:middle}
+.chartbox{position:relative}
+canvas{display:block;width:100%}
+#tip{position:absolute;pointer-events:none;background:#171b23;border:1px solid #2a303b;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.5;white-space:nowrap;display:none;z-index:5;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+#tip .t{color:var(--mute);margin-bottom:2px}
+
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:28px;border-top:1px solid var(--line)}
+.stats>div{padding:16px 16px 4px 0}
+.stats .k{color:var(--mute);font-size:12px}
+.stats .v{font-size:13px;margin-top:4px}
+.stats .v em{font-style:normal;color:var(--faint)}
+
+.cols{display:grid;grid-template-columns:1.5fr 1fr;gap:40px;margin-top:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font-weight:400;color:var(--faint);text-align:right;padding:6px 0;border-bottom:1px solid var(--line);font-size:12px}
+td{padding:7px 0;border-bottom:1px solid #151922;text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+td.srv{text-align:left;color:var(--mute);overflow:hidden;text-overflow:ellipsis;max-width:200px;padding-left:16px}
+th.srv{text-align:left;padding-left:16px}
+tr.bad td{color:var(--bad)} tr.sus td{color:var(--warn)}
+.tag{font-size:11px;padding:1px 6px;border-radius:3px;border:1px solid currentColor}
+.ev{list-style:none;margin:0;padding:0}
+.ev li{display:grid;grid-template-columns:78px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid #151922;font-size:13px}
+.ev .tm{color:var(--faint)}
+.ev .anomaly,.ev .alert,.ev .reminder{color:var(--bad)} .ev .recovery{color:var(--good)} .ev .blip,.ev .suppressed{color:var(--warn)}
+.pager{display:flex;align-items:center;gap:8px;padding-top:12px;font-size:12px;color:var(--mute)}
+.pager span{margin-right:auto}
+.pager button{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:4px 10px;cursor:pointer}
+.pager button:hover:not(:disabled){border-color:#3a4252}
+.pager button:disabled{color:var(--faint);cursor:default;opacity:.5}
+.empty{color:var(--faint);padding:14px 0;font-size:13px}
+#off{display:none;margin-top:14px;padding:8px 12px;border:1px solid #4a2a2a;background:#1a1010;color:#ffb0b0;border-radius:6px;font-size:13px}
+
+@media(max-width:860px){
+  .hero{grid-template-columns:1fr}
+  .hero>div,.hero>div+div{padding:20px 0;border-left:0;border-bottom:1px solid var(--line)}
+  .hero>div:last-child{border-bottom:0}
+  .big{font-size:48px}
+  .stats{grid-template-columns:1fr 1fr}
+  .cols{grid-template-columns:1fr;gap:28px}
+  .hide-s{display:none}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Speedtest Monitoring<span id="plan"></span></h1>
+    <div class="status">
+      <span class="pill"><i class="dot" id="dot"></i><span id="state">Loading…</span></span>
+      <span id="next" class="mono"></span>
+    </div>
+  </header>
+  <div id="off">Monitor not responding. This page will reconnect automatically.</div>
+
+  <div class="hero">
+    <div>
+      <div class="label"><i class="sw" style="background:var(--down)"></i>Download</div>
+      <div class="big" id="vDown">–<small>Mbps</small></div>
+      <div class="sub" id="sDown"></div>
+      <div class="bar"><i id="bDown" style="background:var(--down)"></i></div>
+    </div>
+    <div>
+      <div class="label"><i class="sw" style="background:var(--up)"></i>Upload</div>
+      <div class="big" id="vUp">–<small>Mbps</small></div>
+      <div class="sub" id="sUp"></div>
+      <div class="bar"><i id="bUp" style="background:var(--up)"></i></div>
+    </div>
+    <div>
+      <div class="label"><i class="sw" style="background:var(--ping)"></i>Ping</div>
+      <div class="big" id="vPing">–<small>ms</small></div>
+      <div class="sub" id="sPing"></div>
+      <div class="bar"><i id="bPing" style="background:var(--ping)"></i></div>
+    </div>
+  </div>
+
+  <section>
+    <div class="sh">
+      <h2 id="ttl">Kecepatan</h2>
+      <div class="legend"><span><b style="background:var(--down)"></b>Download</span><span><b style="background:var(--up)"></b>Upload</span><span><b style="background:var(--bad)"></b>Anomaly</span></div>
+    </div>
+    <div class="chartbox"><canvas id="cSpeed" data-h="300" style="height:300px"></canvas><div id="tip"></div></div>
+  </section>
+
+  <section>
+    <div class="sh"><h2>Ping</h2><div class="legend"><span><b style="background:var(--ping)"></b>Latency (ms)</span></div></div>
+    <div class="chartbox"><canvas id="cPing" data-h="110" style="height:110px"></canvas></div>
+  </section>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="cols">
+    <section>
+      <div class="sh"><h2>Recent tests</h2></div>
+      <table>
+        <thead><tr><th>Time</th><th>Down</th><th>Up</th><th>Ping</th><th class="srv hide-s">Server</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="pager" id="pgT"></div>
+    </section>
+    <section>
+      <div class="sh"><h2>Events</h2></div>
+      <ul class="ev" id="events"></ul>
+      <div class="pager" id="pgE"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const pad = n => String(n).padStart(2, '0');
+const hm = t => { const d = new Date(t * 1000); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const dm = t => { const d = new Date(t * 1000); return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + hm(t); };
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const f = (v, d = 0) => v == null ? '–' : v.toFixed(d);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+let D = null, hoverTs = null, skew = 0, lastLoad = 0, loadTimer = null;
+
+async function load() {
+  try {
+    const r = await fetch('/api/data', {cache: 'no-store'});
+    D = await r.json();
+    skew = D.now - Date.now() / 1000;   // selisih jam server vs HP/browser
+    lastLoad = Date.now();
+    $('#off').style.display = 'none';
+    render();
+  } catch (e) { $('#off').style.display = 'block'; }
+  clearTimeout(loadTimer);
+  const busy = D && (D.running || D.retest_at > D.now);
+  loadTimer = setTimeout(load, busy ? 4000 : 20000);   // lebih sering pas tes lagi jalan
+}
+
+function render() {
+  const rows = D.rows, last = rows[rows.length - 1];
+  const lastOk = [...rows].reverse().find(r => r.ok);
+  $('#plan').textContent = 'plan ' + D.plan + ' Mbps · every ' + Math.round(D.interval / 60) + ' min · last ' + Math.round(D.retention / 3600) + ' h';
+  $('#ttl').textContent = 'Speed (Mbps)';
+
+  // status
+  const dot = $('#dot'); dot.className = 'dot';
+  let txt = 'Normal';
+  if (D.alert) { dot.classList.add('bad'); txt = 'Anomaly ongoing'; }
+  else if (last && !last.ok) { dot.classList.add('warn'); txt = 'Last test failed'; }
+  else if (last && last.flag === 'suspect') { dot.classList.add('warn'); txt = 'Verifying'; }
+  if (D.running) { dot.classList.add('run'); txt = 'Testing…'; }
+  if (!rows.length && !D.running) txt = 'Waiting for first test';
+  $('#state').textContent = txt;
+
+  // hero
+  const b = D.baseline;
+  if (lastOk) {
+    $('#vDown').firstChild.nodeValue = f(lastOk.down);
+    $('#vUp').firstChild.nodeValue = f(lastOk.up);
+    $('#vPing').firstChild.nodeValue = f(lastOk.ping);
+    $('#bDown').style.width = Math.min(100, lastOk.down / D.plan * 100) + '%';
+    $('#bUp').style.width = Math.min(100, lastOk.up / D.plan * 100) + '%';
+    $('#bPing').style.width = Math.min(100, lastOk.ping / 100 * 100) + '%';
+    $('#sDown').textContent = Math.round(lastOk.down / D.plan * 100) + '% of plan' + (b ? ' · normal ' + f(b.down) : '');
+    $('#sUp').textContent = Math.round(lastOk.up / D.plan * 100) + '% of plan' + (b ? ' · normal ' + f(b.up) : '');
+    $('#sPing').textContent = (b ? 'normal ' + f(b.ping) + ' ms · ' : '') + 'test ' + hm(lastOk.ts);
+  }
+
+  // stats
+  const S = D.stats, cell = (k, s, u, d = 0) => s ? `<div><div class="k">${k}</div><div class="v mono">${f(s.min, d)} <em>min</em> · ${f(s.med, d)} <em>med</em> · ${f(s.max, d)} <em>max</em></div></div>` : `<div><div class="k">${k}</div><div class="v">–</div></div>`;
+  const pct = D.total ? (D.ok_count / D.total * 100).toFixed(1) : '–';
+  $('#stats').innerHTML = cell('Download', S.down) + cell('Upload', S.up) + cell('Ping (ms)', S.ping, '', 1) +
+    `<div><div class="k">Successful tests</div><div class="v mono">${D.ok_count}/${D.total} <em>(${pct}%)</em></div></div>`;
+
+  if (!pg.t.n) loadTests();   // halaman 1 ikut auto-refresh; halaman lain dibiarkan
+  if (!pg.e.n) loadEvents();
+
+  drawAll();
+}
+
+function mmss(sec) { sec = Math.max(0, Math.ceil(sec)); return pad(Math.floor(sec / 60)) + ':' + pad(sec % 60); }
+/* ---------- tabel berhalaman (seluruh riwayat 30 hari) ---------- */
+const pg = {t: {n: 0, size: 15}, e: {n: 0, size: 10}};
+const num = v => v.toLocaleString('en-US');
+
+function pager(el, p, total, fn) {
+  const from = total ? p.n * p.size + 1 : 0, to = Math.min(total, (p.n + 1) * p.size), last = Math.max(0, Math.ceil(total / p.size) - 1);
+  el.innerHTML = `<span class="mono">${num(from)}–${num(to)} of ${num(total)}</span>
+    <button ${p.n <= 0 ? 'disabled' : ''} data-d="-1" aria-label="Newer">‹ Newer</button>
+    <button ${p.n >= last ? 'disabled' : ''} data-d="1" aria-label="Older">Older ›</button>`;
+  el.querySelectorAll('button').forEach(b => b.onclick = () => { p.n = Math.min(last, Math.max(0, p.n + +b.dataset.d)); fn(); });
+}
+
+async function loadTests() {
+  try {
+    const p = pg.t, r = await (await fetch(`/api/tests?limit=${p.size}&offset=${p.n * p.size}`, {cache: 'no-store'})).json();
+    const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
+    if (p.n > last) { p.n = last; return loadTests(); }   // data terhapus (prune) -> mundur ke halaman valid
+    $('#rows').innerHTML = r.rows.map(t => {
+      const cls = !t.ok || t.flag === 'anomaly' ? 'bad' : t.flag === 'suspect' ? 'sus' : '';
+      const tag = !t.ok ? 'failed' : t.flag === 'anomaly' ? 'anomaly' : t.flag === 'suspect' ? 'blip' : '';
+      return t.ok
+        ? `<tr class="${cls} mono"><td>${dm(t.ts)}</td><td>${f(t.down)}</td><td>${f(t.up)}</td><td>${f(t.ping)}</td><td class="srv hide-s" style="font-family:var(--sans)">${esc(t.server)}</td><td>${tag ? `<span class="tag">${tag}</span>` : ''}</td></tr>`
+        : `<tr class="bad mono"><td>${dm(t.ts)}</td><td colspan="3" style="text-align:left">${esc(t.err)}</td><td class="hide-s"></td><td><span class="tag">failed</span></td></tr>`;
+    }).join('') || '<tr><td colspan="6" class="empty">No data yet.</td></tr>';
+    pager($('#pgT'), p, r.total, loadTests);
+  } catch (e) {}
+}
+
+async function loadEvents() {
+  try {
+    const p = pg.e, r = await (await fetch(`/api/events?limit=${p.size}&offset=${p.n * p.size}`, {cache: 'no-store'})).json();
+    const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
+    if (p.n > last) { p.n = last; return loadEvents(); }
+    const L = {anomaly:'Anomaly', alert:'Alert', reminder:'Reminder', recovery:'Recovered', blip:'Blip', suppressed:'Held back'};
+    $('#events').innerHTML = r.rows.length ? r.rows.map(e =>
+      `<li><span class="tm mono">${dm(e.ts)}</span><span class="${e.kind}"><b style="font-weight:600">${L[e.kind] || e.kind}</b> <span style="color:var(--mute)">${esc(e.msg)}</span></span></li>`).join('')
+      : '<li class="empty" style="display:block">No events yet. All good.</li>';
+    pager($('#pgE'), p, r.total, loadEvents);
+  } catch (e) {}
+}
+
+function tickNext() {
+  if (!D) return;
+  const el = $('#next'), now = Date.now() / 1000 + skew;
+  if (D.running) { el.textContent = 'test running…'; return; }
+  if (D.retest_at > now) { el.textContent = 'confirming · retest in ' + mmss(D.retest_at - now); return; }
+  const s = D.next_run - now;
+  if (s > 0) el.textContent = 'next test in ' + mmss(s);
+  else { el.textContent = 'starting…'; if (Date.now() - lastLoad > 3000) load(); }
+}
+
+/* ---------- chart ---------- */
+function niceStep(max, n) {
+  const raw = max / n, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+  return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p;
+}
+
+function chart(canvas, series, o) {
+  const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = +canvas.dataset.h;
+  canvas.style.height = H + 'px';
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  const c = canvas.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  const rows = D.rows, L = 40, R = 10, T = 8, B = 22;
+  const now = D.now, first = rows.length ? rows[0].ts : now - 3 * 3600;
+  const t1 = Math.max(now, rows.length ? rows[rows.length - 1].ts : now) + 60;
+  const t0 = Math.max(t1 - D.retention, Math.min(first, t1 - 3 * 3600)) - 60;
+  const X = t => L + (t - t0) / (t1 - t0) * (W - L - R);
+  let max = o.min;
+  rows.forEach(r => series.forEach(s => { if (r.ok && r[s.k] > max) max = r[s.k]; }));
+  if (o.plan) max = Math.max(max, o.plan);
+  const step = niceStep(max * 1.05, o.ticks), ymax = Math.ceil(max * 1.05 / step) * step;
+  const Y = v => T + (1 - v / ymax) * (H - T - B);
+
+  c.font = '11px ' + css('--mono'); c.textBaseline = 'middle';
+  c.strokeStyle = css('--line'); c.fillStyle = css('--faint'); c.lineWidth = 1;
+  c.textAlign = 'right';
+  for (let v = 0; v <= ymax + 1e-6; v += step) {
+    const y = Math.round(Y(v)) + .5;
+    c.beginPath(); c.moveTo(L, y); c.lineTo(W - R, y); c.stroke();
+    c.fillText(v % 1 ? v.toFixed(1) : v, L - 8, y);
+  }
+  // x ticks aligned to local hours
+  const span = t1 - t0, pxPerHour = (W - L - R) / (span / 3600);
+  const hrs = [1, 2, 3, 4, 6, 12, 24].find(h => h * pxPerHour >= 88) || 24;   // renggang otomatis di layar sempit
+  let lastEnd = -1e9;
+  c.textAlign = 'center'; c.textBaseline = 'top';
+  const d0 = new Date(t0 * 1000); d0.setMinutes(0, 0, 0); d0.setHours(Math.ceil((d0.getHours() + (d0.getTime() / 1000 < t0 ? 1 : 0)) / hrs) * hrs);
+  for (let d = d0; d.getTime() / 1000 < t1; d = new Date(d.getTime() + hrs * 3600e3)) {
+    const t = d.getTime() / 1000, x = X(t);
+    if (x < L + 14 || x > W - R - 14) continue;
+    c.strokeStyle = '#161a22'; c.beginPath(); c.moveTo(Math.round(x) + .5, T); c.lineTo(Math.round(x) + .5, H - B); c.stroke();
+    c.fillStyle = css('--faint');
+    const lab = d.getHours() === 0 ? DAYS[d.getDay()] + ' 00:00' : pad(d.getHours()) + ':00', w = c.measureText(lab).width;
+    if (x - w / 2 < lastEnd + 10) continue;   // jangan numpuk label sebelumnya
+    c.fillText(lab, x, H - B + 7);
+    lastEnd = x + w / 2;
+  }
+  if (o.plan) {
+    c.strokeStyle = '#3a4252'; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(L, Y(o.plan)); c.lineTo(W - R, Y(o.plan)); c.stroke(); c.setLineDash([]);
+    c.fillStyle = css('--faint'); c.textAlign = 'right'; c.textBaseline = 'bottom'; c.fillText('plan ' + o.plan, W - R - 2, Y(o.plan) - 3);
+  }
+  // series
+  const gap = D.interval * 2.6;
+  series.forEach(s => {
+    const col = css(s.color);
+    c.strokeStyle = col; c.lineWidth = 1.75; c.lineJoin = 'round'; c.beginPath();
+    let prev = null;
+    rows.forEach(r => {
+      if (!r.ok) { prev = null; return; }
+      const x = X(r.ts), y = Y(r[s.k]);
+      if (prev && r.ts - prev < gap) c.lineTo(x, y); else c.moveTo(x, y);
+      prev = r.ts;
+    });
+    c.stroke();
+    rows.forEach(r => {
+      if (!r.ok) return;
+      const x = X(r.ts), y = Y(r[s.k]);
+      if (!o.marks) { if (rows.length < 70) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); } }
+      else if (r.flag === 'anomaly') { c.fillStyle = css('--bad'); c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); }
+      else if (r.flag === 'suspect') { c.strokeStyle = css('--warn'); c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 3.5, 0, 7); c.stroke(); }
+      else if (rows.length < 70) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); }
+    });
+  });
+  // gagal = tanda merah di dasar
+  c.fillStyle = css('--bad');
+  rows.forEach(r => { if (!r.ok) c.fillRect(X(r.ts) - 1, H - B - 14, 2, 14); });
+  c.globalAlpha = 1;
+  // crosshair
+  if (hoverTs != null) {
+    const r = nearest(hoverTs);
+    if (r) {
+      const x = X(r.ts);
+      c.strokeStyle = '#4a5365'; c.lineWidth = 1; c.beginPath(); c.moveTo(Math.round(x) + .5, T); c.lineTo(Math.round(x) + .5, H - B); c.stroke();
+      if (r.ok) series.forEach(s => { c.fillStyle = css(s.color); c.beginPath(); c.arc(x, Y(r[s.k]), 4, 0, 7); c.fill(); c.strokeStyle = css('--bg'); c.lineWidth = 2; c.stroke(); });
+    }
+  }
+  canvas._x = {X, t0, t1, L, R};
+}
+
+function nearest(t) {
+  let best = null, bd = 1e12;
+  D.rows.forEach(r => { const d = Math.abs(r.ts - t); if (d < bd) { bd = d; best = r; } });
+  return best;
+}
+
+function drawAll() {
+  if (!D) return;
+  chart($('#cSpeed'), [{k: 'down', color: '--down'}, {k: 'up', color: '--up'}], {min: 100, plan: D.plan, ticks: 7, marks: true});
+  chart($('#cPing'), [{k: 'ping', color: '--ping'}], {min: 20, ticks: 2});
+}
+
+function bind(canvas) {
+  canvas.addEventListener('mousemove', e => {
+    if (!D || !canvas._x) return;
+    const rect = canvas.getBoundingClientRect(), mx = e.clientX - rect.left, {L, R, t0, t1} = canvas._x;
+    hoverTs = t0 + (mx - L) / (rect.width - L - R) * (t1 - t0);
+    const r = nearest(hoverTs), tip = $('#tip');
+    drawAll();
+    if (!r) return;
+    const box = canvas.parentElement.getBoundingClientRect();
+    tip.innerHTML = `<div class="t">${dm(r.ts)}</div>` + (r.ok
+      ? `<div class="mono"><span style="color:var(--down)">↓ ${f(r.down)}</span> &nbsp;<span style="color:var(--up)">↑ ${f(r.up)}</span> &nbsp;<span style="color:var(--ping)">${f(r.ping)} ms</span></div><div style="color:var(--faint)">${esc(r.server)}${r.flag ? ' · ' + (r.flag === 'anomaly' ? 'anomaly' : 'blip') : ''}</div>`
+      : `<div style="color:var(--bad)">failed: ${esc(r.err)}</div>`);
+    tip.style.display = 'block';
+    const x = canvas._x.X(r.ts), w = tip.offsetWidth;
+    tip.style.left = Math.max(0, Math.min(box.width - w, x + 14 + w > box.width ? x - w - 14 : x + 14)) + 'px';
+    tip.style.top = (e.clientY - box.top - 10 > 200 ? 150 : Math.max(8, e.clientY - box.top - 20)) + 'px';
+  });
+  canvas.addEventListener('mouseleave', () => { hoverTs = null; $('#tip').style.display = 'none'; drawAll(); });
+}
+bind($('#cSpeed')); bind($('#cPing'));
+window.addEventListener('resize', drawAll);
+
+load(); setInterval(tickNext, 1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# secrets and local state: never commit
+.env
+data/
+
+# build output
+/speedtest-monitoring
+*.test
+.DS_Store
