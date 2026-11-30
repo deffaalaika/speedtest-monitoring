@@ -176,7 +176,7 @@ func median(v []float64) float64 {
 
 // baseline is the median of the most recent healthy tests; nil until enough data exists.
 func (a *App) baseline() *Baseline {
-	rows, err := a.db.Query(`SELECT down,up,ping FROM tests WHERE ok=1 AND COALESCE(flag,'')='' ORDER BY ts DESC LIMIT ?`, baselineN)
+	rows, err := a.db.Query(`SELECT down,up,ping FROM tests WHERE ok=1 AND COALESCE(flag,'')='' AND COALESCE(server,'') NOT LIKE 'Cloudflare%' ORDER BY ts DESC LIMIT ?`, baselineN)
 	if err != nil {
 		return nil
 	}

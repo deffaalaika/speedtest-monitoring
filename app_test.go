@@ -2,6 +2,7 @@ package main
 
 import (
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -270,5 +271,49 @@ func TestGzipAPI(t *testing.T) {
 	var v map[string]any
 	if err := json.NewDecoder(zr).Decode(&v); err != nil || v["plan"] == nil {
 		t.Fatalf("gzipped body is not valid JSON: %v", err)
+	}
+}
+
+func TestThrottleIsNotAnOutage(t *testing.T) {
+	a := newTestApp(t)
+	if a.handleThrottle(Test{OK: 0, Err: "boom"}) {
+		t.Fatal("ordinary failure must not count as throttle")
+	}
+	if !a.handleThrottle(Test{OK: 0, Err: errThrottled}) {
+		t.Fatal("rate limit not detected")
+	}
+	if got := a.throttleWait(); got != minThrottleWait {
+		t.Fatalf("first wait = %v, want %v", got, minThrottleWait)
+	}
+	for i := 0; i < 6; i++ {
+		a.handleThrottle(Test{Err: errThrottled})
+	}
+	if got := a.throttleWait(); got != maxThrottleWait {
+		t.Fatalf("wait = %v, want cap %v", got, maxThrottleWait)
+	}
+	if n := len(a.testsSince(time.Now().Add(-time.Hour))); n != 0 {
+		t.Fatalf("throttled tests must not be stored, got %d", n)
+	}
+}
+
+func TestCloudflare429IsThrottle(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("bytes") != "0" && r.URL.Path == "/__down" {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Server-Timing", "cfSpeedEdge;dur=2, cfSpeedWorker;dur=21")
+		w.Write(nil)
+	}))
+	defer srv.Close()
+	old := cfHost
+	cfHost = srv.URL
+	defer func() { cfHost = old }()
+	a := newTestApp(t)
+	if got := a.runCloudflareTest(context.Background()); !got.throttled() {
+		t.Fatalf("429 not mapped to throttle: %+v", got)
+	}
+	if got := serverTimingMs("cfSpeedEdge;dur=2, cfSpeedWorker;dur=21"); got != 23 {
+		t.Fatalf("serverTimingMs = %v, want 23", got)
 	}
 }

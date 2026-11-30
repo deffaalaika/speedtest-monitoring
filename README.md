@@ -173,6 +173,15 @@ Everything is an environment variable or a line in `.env`. Real environment vari
 
 A full speed test saturates your line for about 30 seconds. On a 300 Mbps connection that is **roughly 0.5 to 1 GB per test**, so about 25 to 50 GB a day at the default interval. That is fine on most home fibre plans. If your plan is metered or has a fair-use cap, raise `INTERVAL_MIN` (the maximum is 60).
 
+## Heads up: rate limits
+
+Ookla limits how often one IP may run its CLI. Community reports suggest roughly two tests per rolling hour, and a block lasts about 1.5 h (retrying extends it). Cloudflare's speed endpoints also answer `429 Too Many Requests` after a burst of tests (observed after about 7 full tests in 15 minutes, block of about 1 h). Keep `INTERVAL_MIN` at 30 or more and do not run speed tests by hand while the monitor is on.
+
+How the monitor copes:
+- Scheduled tests use Ookla. Confirmation retests use a built-in Cloudflare test (`speedtest-monitoring once-cf`), so they never spend Ookla's budget. These rows show `Cloudflare CGK` as server and are left out of the baseline.
+- If Ookla refuses a scheduled test, that round uses Cloudflare and Ookla rests for at least 90 minutes (2 h max).
+- If both refuse, the round is skipped with a `throttled` event. A refusal is never reported as an outage.
+
 ## Commands
 
 ```

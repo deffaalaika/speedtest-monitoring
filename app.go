@@ -20,6 +20,40 @@ type App struct {
 	running  bool
 	nextRun  time.Time
 	retestAt time.Time
+
+	throttles int // consecutive Ookla rate-limit refusals
+}
+
+const (
+	maxThrottleWait = 2 * time.Hour
+	minThrottleWait = 90 * time.Minute // Ookla needs ~1.5 h without tests to recover
+)
+
+// throttleWait is how long to pause after the n-th consecutive refusal:
+// 2x, 4x, ... the interval, capped at maxThrottleWait.
+func (a *App) throttleWait() time.Duration {
+	return min(max(a.cfg.Interval<<min(a.throttles, 4), minThrottleWait), maxThrottleWait)
+}
+
+// ooklaThrottled backs the schedule off after an Ookla refusal that was covered
+// by the Cloudflare fallback.
+func (a *App) ooklaThrottled() {
+	a.throttles++
+	a.setNextRun(time.Now().Add(a.throttleWait()))
+}
+
+// handleThrottle records a refused test as an event (not as a failed test, not
+// as an anomaly) and returns true so the caller stops the cycle.
+func (a *App) handleThrottle(t Test) bool {
+	if !t.throttled() {
+		return false
+	}
+	a.throttles++
+	wait := a.throttleWait()
+	a.log.Warn("ookla rate limit, backing off", "wait", wait)
+	a.addEvent("throttled", "Ookla rate limit hit, test skipped. Next try in "+wait.Round(time.Minute).String())
+	a.setNextRun(time.Now().Add(wait))
+	return true
 }
 
 type status struct {
@@ -55,6 +89,9 @@ func (a *App) run(ctx context.Context) {
 			next = time.Now().Add(a.cfg.Interval)
 			a.setNextRun(next)
 			a.cycle(ctx)
+			if a.throttles > 0 {
+				next = a.status().NextRun // cycle pushed it out
+			}
 			a.prune()
 		}
 		a.flushOutbox(false)
@@ -71,8 +108,23 @@ func (a *App) run(ctx context.Context) {
 func (a *App) cycle(ctx context.Context) {
 	base := a.baseline()
 	t := a.runTest(ctx)
-	if ctx.Err() != nil {
+	fellBack := false
+	if t.throttled() && ctx.Err() == nil {
+		a.log.Warn("ookla rate limit, falling back to Cloudflare")
+		cf := a.runCloudflareTest(ctx)
+		if cf.OK == 1 {
+			a.addEvent("fallback", "Ookla rate limit hit, used Cloudflare for this test")
+			t, fellBack = cf, true
+			a.ooklaThrottled() // still back off Ookla
+		} else if cf.throttled() {
+			t = cf // both limited: handleThrottle below skips this round
+		}
+	}
+	if ctx.Err() != nil || a.handleThrottle(t) {
 		return
+	}
+	if !fellBack {
+		a.throttles = 0
 	}
 	reasons := evaluate(t, base, a.cfg)
 	if len(reasons) > 0 {
@@ -98,8 +150,13 @@ func (a *App) cycle(ctx context.Context) {
 	}
 	a.setRetest(time.Time{})
 
-	t2 := a.runTest(ctx)
+	// The confirmation test uses Cloudflare so it never spends Ookla's hourly budget.
+	t2 := a.runCloudflareTest(ctx)
 	if ctx.Err() != nil {
+		return
+	}
+	if a.handleThrottle(t2) {
+		// Cannot confirm. Do not alert on an unconfirmed dip; the next run decides.
 		return
 	}
 	reasons2 := evaluate(t2, base, a.cfg)

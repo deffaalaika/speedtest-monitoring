@@ -13,6 +13,12 @@ import (
 
 const testTimeout = 180 * time.Second
 
+// errThrottled marks a test Ookla refused ("Too many requests received").
+// That says nothing about the connection, so it is never treated as an outage.
+const errThrottled = "rate limited by Ookla (too many requests)"
+
+func (t Test) throttled() bool { return t.Err == errThrottled }
+
 type ooklaLine struct {
 	Type     string `json:"type"`
 	Level    string `json:"level"`
@@ -78,6 +84,10 @@ func (a *App) runTest(ctx context.Context) Test {
 		}
 		if msg == "" {
 			msg = "no result"
+		}
+		if strings.Contains(strings.ToLower(msg), "too many requests") {
+			t.Err = errThrottled
+			return t
 		}
 		t.Err = tail(msg, 200)
 		return t

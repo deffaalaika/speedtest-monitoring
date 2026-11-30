@@ -36,6 +36,8 @@ func main() {
 			fmt.Println("speedtest-monitoring", version)
 		case "once", "--once": // run one test, print it, store nothing
 			json.NewEncoder(os.Stdout).Encode(a.runTest(ctx))
+		case "once-cf": // one Cloudflare test, print it, store nothing
+			json.NewEncoder(os.Stdout).Encode(a.runCloudflareTest(ctx))
 		case "test-mail", "--test-mail": // send a sample alert to check SMTP settings
 			a.testMail()
 		default:
