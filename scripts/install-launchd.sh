@@ -16,5 +16,13 @@ sed -e "s#__BINARY__#$ROOT/speedtest-monitoring#g" -e "s#__WORKDIR__#$ROOT#g" \
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
+# Maintenance agent: hourly check, restarts after 7 days of uptime and rotates app.log.
+MLABEL="$LABEL.maint"
+MPLIST="$HOME/Library/LaunchAgents/$MLABEL.plist"
+chmod +x "$ROOT/scripts/maintenance.sh"
+sed -e "s#__WORKDIR__#$ROOT#g" "$ROOT/deploy/$MLABEL.plist.example" > "$MPLIST"
+launchctl bootout "gui/$(id -u)/$MLABEL" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$MPLIST"
+
 echo "Installed. Dashboard: http://localhost:$(grep -E '^PORT=' "$ROOT/.env" | cut -d= -f2 | grep . || echo 8765)"
 echo "Logs: $ROOT/data/app.log"
