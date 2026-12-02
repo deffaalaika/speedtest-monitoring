@@ -104,6 +104,16 @@ The agent starts at login and restarts if it crashes. Logs go to `data/app.log`.
 launchctl bootout gui/$(id -u)/local.speedtest-monitoring
 ```
 
+`make install` also installs a maintenance agent (`local.speedtest-monitoring.maint`). It runs hourly, and once the service process is 7 days old it rotates `data/app.log` to `app.log.1` and restarts the service. A reboot starts a fresh process, so the 7 days count from the reboot. Change the limit with `MAX_DAYS` in the plist's environment.
+
+To open the dashboard from a terminal, add this to `~/.zshrc`:
+
+```bash
+source /path/to/speedtest-monitoring/scripts/shell-alias.zsh
+```
+
+Then `speed-monitoring` checks that the service is up, starts it if not, and opens the dashboard.
+
 ### Linux (systemd)
 
 Save this as `~/.config/systemd/user/speedtest-monitoring.service` and adjust the paths:
