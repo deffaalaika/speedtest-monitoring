@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -406,5 +407,24 @@ func TestSummaryStaleAndAllFailed(t *testing.T) {
 	}
 	if s := get(); s.Status != "warn" || s.Headline.Value != nil {
 		t.Fatalf("all failed: %+v", s)
+	}
+}
+
+func TestPageLinksKit(t *testing.T) {
+	a := newTestApp(t)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "localhost"
+	rec := httptest.NewRecorder()
+	a.handler().ServeHTTP(rec, req)
+	body := rec.Body.String()
+	for _, want := range []string{`<link rel="stylesheet" href="/assets/kit.css">`, `--bg:#07080a`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	for _, bad := range []string{"text-transform:uppercase", "--mono:"} {
+		if strings.Contains(body, bad) {
+			t.Errorf("page still has %s", bad)
+		}
 	}
 }
