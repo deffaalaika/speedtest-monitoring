@@ -4,35 +4,43 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>Speedtest Monitoring</title>
+<meta name="theme-color" content="#07080a">
+<title>Speedtest</title>
+<style>
+/* Design tokens shared with the hub this app usually runs behind. When the page is served through
+   that hub, /assets/kit.css below supplies the same values; run on its own, that link 404s and these
+   defaults apply, so the page looks the same either way. */
+:root{--bg:#07080a;--s1:#0e0f11;--s2:#141518;--s3:#1b1c20;--line:#232529;--line2:#2e3035;--ink:#f4f4f6;--body:#cdcdcf;--mute:#8f9095;--ok:#59d499;--warn:#ffc533;--alert:#ff6161;
+  --c-sky:#57c1ff;--c-coral:#ff8f66;--c-indigo:#9d8cff;--font:Inter,-apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+</style>
+<link rel="stylesheet" href="/assets/kit.css">
 <style>
 :root{
-  --bg:#0b0d11; --panel:#11141a; --line:#1e232c; --text:#e5e8ee; --mute:#8590a2; --faint:#566074;
-  --down:#5fd3c4; --up:#f0b255; --ping:#9aa8ff; --bad:#ff6b6b; --good:#56d28a; --warn:#f0b255;
-  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
-  --sans:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",system-ui,sans-serif;
+  --panel:var(--s1); --text:var(--ink); --faint:var(--mute);
+  --down:var(--c-sky); --up:var(--c-coral); --ping:var(--c-indigo); --bad:var(--alert); --good:var(--ok);
+  --sans:var(--font);
 }
 *{box-sizing:border-box}
 html{background:var(--bg)}
-body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 var(--sans);-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--bg);color:var(--body);font:14px/1.45 var(--sans);font-feature-settings:"calt","kern","liga","ss03","cv11";-webkit-font-smoothing:antialiased}
 .wrap{max-width:1120px;margin:0 auto;padding:28px 24px 56px}
 header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding-bottom:22px;border-bottom:1px solid var(--line)}
-h1{font-size:15px;font-weight:600;margin:0;letter-spacing:.01em}
+h1{color:var(--ink);font-size:clamp(20px,2.2vw,24px);font-weight:600;margin:0;letter-spacing:-.015em}
 h1 span{color:var(--faint);font-weight:400;margin-left:10px}
 .status{display:flex;align-items:center;gap:18px;color:var(--mute);font-size:13px}
 .pill{display:inline-flex;align-items:center;gap:8px;color:var(--text)}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--good)}
-.dot.bad{background:var(--bad)} .dot.warn{background:var(--warn)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--good);box-shadow:0 0 0 3px color-mix(in oklab,var(--good) 22%,transparent)}
+.dot.bad{background:var(--bad);box-shadow:0 0 0 3px color-mix(in oklab,var(--bad) 22%,transparent)} .dot.warn{background:var(--warn);box-shadow:0 0 0 3px color-mix(in oklab,var(--warn) 22%,transparent)}
 .dot.run{animation:pulse 1.2s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.25}}
-.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.mono{font-variant-numeric:tabular-nums}
 
 .hero{display:grid;grid-template-columns:repeat(3,1fr);border-bottom:1px solid var(--line)}
 .hero>div{padding:28px 28px 26px 0}
 .hero>div+div{padding-left:28px;border-left:1px solid var(--line)}
-.label{font-size:12px;color:var(--mute);letter-spacing:.06em;text-transform:uppercase;display:flex;align-items:center;gap:8px}
+.label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:8px}
 .sw{width:8px;height:2px;border-radius:1px}
-.big{font-size:60px;font-weight:500;letter-spacing:-.03em;line-height:1.05;margin:10px 0 2px;font-variant-numeric:tabular-nums}
+.big{color:var(--ink);font-size:56px;font-weight:600;letter-spacing:-.03em;line-height:1.05;margin:10px 0 2px;font-variant-numeric:tabular-nums}
 .big small{font-size:15px;font-weight:400;color:var(--mute);letter-spacing:0;margin-left:6px}
 .sub{color:var(--mute);font-size:13px;min-height:19px}
 .bar{height:3px;background:var(--line);border-radius:2px;margin-top:14px;overflow:hidden}
@@ -40,51 +48,50 @@ h1 span{color:var(--faint);font-weight:400;margin-left:10px}
 
 section{padding-top:28px}
 .sh{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px;gap:12px;flex-wrap:wrap}
-.sh h2{font-size:13px;font-weight:600;margin:0;letter-spacing:.02em}
-.legend{display:flex;gap:16px;color:var(--mute);font-size:12px}
+.sh h2{color:var(--ink);font-size:15px;font-weight:600;margin:0}
+.legend{display:flex;gap:16px;color:var(--mute);font-size:13px}
 .legend b{display:inline-block;width:10px;height:2px;margin-right:6px;vertical-align:middle}
 .chartbox{position:relative}
 canvas{display:block;width:100%}
-#tip{position:absolute;pointer-events:none;background:#171b23;border:1px solid #2a303b;border-radius:6px;padding:8px 10px;font-size:12px;line-height:1.5;white-space:nowrap;display:none;z-index:5;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+#tip{position:absolute;pointer-events:none;background:var(--s2);border:1px solid var(--line2);border-radius:8px;padding:8px 10px;font-size:13px;line-height:1.5;white-space:nowrap;display:none;z-index:5;box-shadow:0 6px 20px rgba(0,0,0,.4)}
 #tip .t{color:var(--mute);margin-bottom:2px}
 
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:28px;border-top:1px solid var(--line)}
 .stats>div{padding:16px 16px 4px 0}
-.stats .k{color:var(--mute);font-size:12px}
+.stats .k{color:var(--mute);font-size:13px}
 .stats .v{font-size:13px;margin-top:4px}
 .stats .v em{font-style:normal;color:var(--faint)}
 
 .cols{display:grid;grid-template-columns:1.5fr 1fr;gap:40px;margin-top:12px}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th{font-weight:400;color:var(--faint);text-align:right;padding:6px 0;border-bottom:1px solid var(--line);font-size:12px}
-td{padding:7px 0;border-bottom:1px solid #151922;text-align:right;white-space:nowrap}
+th{font-weight:400;color:var(--faint);text-align:right;padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+td{padding:7px 0;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}
 td.srv{text-align:left;color:var(--mute);overflow:hidden;text-overflow:ellipsis;max-width:200px;padding-left:16px}
 th.srv{text-align:left;padding-left:16px}
 tr.bad td{color:var(--bad)} tr.sus td{color:var(--warn)}
-.tag{font-size:11px;padding:1px 6px;border-radius:3px;border:1px solid currentColor}
+.tag{font-size:12px;padding:1px 6px;border-radius:3px;border:1px solid currentColor}
 .ev{list-style:none;margin:0;padding:0}
-.ev li{display:grid;grid-template-columns:78px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid #151922;font-size:13px}
+.ev li{display:grid;grid-template-columns:78px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
 .ev .tm{color:var(--faint)}
 .ev .anomaly,.ev .alert,.ev .reminder{color:var(--bad)} .ev .recovery{color:var(--good)} .ev .blip,.ev .suppressed{color:var(--warn)}
 .toolbar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-top:20px}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden;max-width:100%}
-.seg button{font:inherit;font-size:12px;color:var(--mute);background:transparent;border:0;border-right:1px solid var(--line);padding:7px 13px;cursor:pointer;white-space:nowrap}
-.seg button:last-child{border-right:0}
+.seg{display:inline-flex;gap:2px;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:3px;overflow:hidden;max-width:100%}
+.seg button{font:inherit;font-size:13px;color:var(--mute);background:transparent;border:0;border-radius:7px;padding:0 12px;height:30px;cursor:pointer;white-space:nowrap}
 .seg button:hover{color:var(--text)}
-.seg button.on{background:#1a1f28;color:var(--text);box-shadow:inset 0 -2px 0 var(--down)}
-.hint{color:var(--faint);font-size:12px}
+.seg button.on{background:var(--s3);color:var(--ink);font-weight:500}
+.hint{color:var(--faint);font-size:13px}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
-select{font:inherit;font-size:12px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:5px 8px;cursor:pointer;color-scheme:dark}
-select:hover{border-color:#3a4252}
-button:focus-visible,select:focus-visible{outline:2px solid #3b5a8a;outline-offset:1px}
-.pager{display:flex;align-items:center;gap:8px;padding-top:12px;font-size:12px;color:var(--mute)}
+select{font:inherit;font-size:13px;color:var(--ink);background:var(--s1);border:1px solid var(--line2);border-radius:8px;padding:0 10px;height:34px;cursor:pointer;color-scheme:dark}
+select:hover{background:var(--s2)}
+button:focus-visible,select:focus-visible{outline:2px solid color-mix(in oklab,var(--ink) 70%,transparent);outline-offset:2px}
+.pager{display:flex;align-items:center;gap:8px;padding-top:12px;font-size:13px;color:var(--mute)}
 .pager span{margin-right:auto}
-.pager button{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:5px;padding:4px 10px;cursor:pointer}
-.pager button:hover:not(:disabled){border-color:#3a4252}
+.pager button{font:inherit;font-size:13px;color:var(--ink);background:var(--s2);border:1px solid var(--line2);border-radius:8px;padding:0 12px;height:32px;cursor:pointer}
+.pager button:hover:not(:disabled){background:var(--s3)}
 .pager button:disabled{color:var(--faint);cursor:default;opacity:.5}
 .empty{color:var(--faint);padding:14px 0;font-size:13px}
-#off{display:none;margin-top:14px;padding:8px 12px;border:1px solid #4a2a2a;background:#1a1010;color:#ffb0b0;border-radius:6px;font-size:13px}
+#off{display:none;margin-top:14px;padding:10px 14px;border:1px solid color-mix(in oklab,var(--alert) 50%,var(--line));background:color-mix(in oklab,var(--alert) 12%,var(--s1));color:var(--ink);border-radius:10px;font-size:14px}
 
 /* Desktop: two panes side by side, fits viewport, no page scroll */
 @media(min-width:1100px) and (min-height:680px){
@@ -98,7 +105,7 @@ button:focus-visible,select:focus-visible{outline:2px solid #3b5a8a;outline-offs
   .hero>div+div{padding-left:20px}
   .big{font-size:42px;margin:6px 0 0}
   .big small{font-size:13px}
-  .sub{min-height:0;font-size:12px}
+  .sub{min-height:0;font-size:13px}
   .bar{margin-top:8px}
   .toolbar{padding-top:12px}
   section{padding-top:14px}
@@ -386,7 +393,7 @@ function chart(canvas, series, o) {
   const step = niceStep(max * 1.05, o.ticks), ymax = Math.ceil(max * 1.05 / step) * step;
   const Y = v => T + (1 - v / ymax) * (H - T - B);
 
-  c.font = '11px ' + css('--mono'); c.textBaseline = 'middle';
+  c.font = '12px ' + css('--sans'); c.textBaseline = 'middle';
   c.strokeStyle = css('--line'); c.fillStyle = css('--faint'); c.lineWidth = 1;
   c.textAlign = 'right';
   for (let v = 0; v <= ymax + 1e-6; v += step) {
@@ -412,7 +419,7 @@ function chart(canvas, series, o) {
   for (const {t, label} of ticks) {
     const x = X(t);
     if (x < L + 14 || x > W - R - 14) continue;
-    c.strokeStyle = '#161a22'; c.beginPath(); c.moveTo(Math.round(x) + .5, T); c.lineTo(Math.round(x) + .5, H - B); c.stroke();
+    c.strokeStyle = css('--line'); c.beginPath(); c.moveTo(Math.round(x) + .5, T); c.lineTo(Math.round(x) + .5, H - B); c.stroke();
     c.fillStyle = css('--faint');
     const w = c.measureText(label).width;
     if (x - w / 2 < lastEnd + 10) continue;   // jangan numpuk label sebelumnya
@@ -420,7 +427,7 @@ function chart(canvas, series, o) {
     lastEnd = x + w / 2;
   }
   if (o.plan) {
-    c.strokeStyle = '#3a4252'; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(L, Y(o.plan)); c.lineTo(W - R, Y(o.plan)); c.stroke(); c.setLineDash([]);
+    c.strokeStyle = css('--line2'); c.setLineDash([4, 4]); c.beginPath(); c.moveTo(L, Y(o.plan)); c.lineTo(W - R, Y(o.plan)); c.stroke(); c.setLineDash([]);
     c.fillStyle = css('--faint'); c.textAlign = 'right'; c.textBaseline = 'bottom'; c.fillText('plan ' + o.plan, W - R - 2, Y(o.plan) - 3);
   }
   // series
@@ -454,7 +461,7 @@ function chart(canvas, series, o) {
     const r = nearest(hoverTs);
     if (r) {
       const x = X(r.ts);
-      c.strokeStyle = '#4a5365'; c.lineWidth = 1; c.beginPath(); c.moveTo(Math.round(x) + .5, T); c.lineTo(Math.round(x) + .5, H - B); c.stroke();
+      c.strokeStyle = css('--mute'); c.lineWidth = 1; c.beginPath(); c.moveTo(Math.round(x) + .5, T); c.lineTo(Math.round(x) + .5, H - B); c.stroke();
       if (r.ok) series.forEach(s => { c.fillStyle = css(s.color); c.beginPath(); c.arc(x, Y(r[s.k]), 4, 0, 7); c.fill(); c.strokeStyle = css('--bg'); c.lineWidth = 2; c.stroke(); });
     }
   }
