@@ -210,8 +210,11 @@ The dashboard is a thin client over a small JSON API.
 | `GET /api/data?hours=48` | Rows for the chosen range, baseline, stats, schedule state. `hours` is clamped to 1 h .. `STORE_DAYS`, default `DISPLAY_H` |
 | `GET /api/tests?limit=15&offset=0` | History (limit is at most 100). Optional: `hours=` range, `status=issues\|failed`, `sort=newest\|oldest\|down\|up\|ping` |
 | `GET /api/events?limit=10&offset=0` | Alert and anomaly log. Optional: `hours=`, `sort=newest\|oldest` |
+| `GET /api/summary` | A compact status card for a dashboard hub: `status` (`idle`, `ok`, `warn`, `alert`), the latest good download, upload and ping, and the last 24 hours of download speeds as `series` (`null` for failed tests) |
 
 JSON responses are gzip-compressed when the client supports it, which keeps a 30-day view small over mobile data.
+
+The page loads the API with relative paths, so it also works behind a reverse proxy that mounts it under a sub-path such as `/speed/`.
 
 ## Data
 

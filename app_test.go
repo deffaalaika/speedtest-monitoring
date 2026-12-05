@@ -317,3 +317,94 @@ func TestCloudflare429IsThrottle(t *testing.T) {
 		t.Fatalf("serverTimingMs = %v, want 23", got)
 	}
 }
+
+func TestSummaryForHub(t *testing.T) {
+	a := newTestApp(t)
+	h := a.handler()
+	sum := func() (s struct {
+		Status   string `json:"status"`
+		Headline struct {
+			Label  string   `json:"label"`
+			Value  *float64 `json:"value"`
+			Unit   string   `json:"unit"`
+			Target float64  `json:"target"`
+		} `json:"headline"`
+		Metrics []struct {
+			Label string   `json:"label"`
+			Value *float64 `json:"value"`
+		} `json:"metrics"`
+		Series  []*float64 `json:"series"`
+		Updated int64      `json:"updated"`
+	}) {
+		req := httptest.NewRequest(http.MethodGet, "/api/summary", nil)
+		req.Host = "localhost"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("summary = %d", rec.Code)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	if s := sum(); s.Status != "idle" || s.Headline.Value != nil {
+		t.Fatalf("empty db: %+v", s)
+	}
+
+	seed(a, 10)
+	s := sum()
+	if s.Status != "ok" || s.Headline.Value == nil || *s.Headline.Value != 265 || s.Headline.Target != 300 {
+		t.Fatalf("healthy: %+v", s)
+	}
+	if len(s.Metrics) != 2 || s.Metrics[0].Label != "Upload" || *s.Metrics[1].Value != 5 {
+		t.Fatalf("metrics: %+v", s.Metrics)
+	}
+	if len(s.Series) != 10 || s.Updated == 0 {
+		t.Fatalf("series=%d updated=%d", len(s.Series), s.Updated)
+	}
+
+	// A failed latest test keeps the last good numbers but warns, and leaves a gap in the series.
+	a.saveTest(Test{TS: time.Now().Unix() + 1, OK: 0, Err: "timeout"})
+	s = sum()
+	if s.Status != "warn" || *s.Headline.Value != 265 || s.Series[len(s.Series)-1] != nil {
+		t.Fatalf("failed latest: %+v", s)
+	}
+
+	a.kvSet("alert_active", "loud")
+	if s := sum(); s.Status != "alert" {
+		t.Fatalf("alert: %q", s.Status)
+	}
+}
+
+func TestSummaryStaleAndAllFailed(t *testing.T) {
+	a := newTestApp(t)
+	h := a.handler()
+	get := func() (s struct {
+		Status   string `json:"status"`
+		Headline struct {
+			Value *float64 `json:"value"`
+		} `json:"headline"`
+	}) {
+		req := httptest.NewRequest(http.MethodGet, "/api/summary", nil)
+		req.Host = "localhost"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		json.Unmarshal(rec.Body.Bytes(), &s)
+		return s
+	}
+	// Last good test 4 hours ago with a 30 min interval: the scheduler is stuck.
+	a.saveTest(Test{TS: time.Now().Add(-4 * time.Hour).Unix(), OK: 1, Down: f(265), Up: f(280), Ping: f(5)})
+	if s := get(); s.Status != "warn" || s.Headline.Value == nil {
+		t.Fatalf("stale: %+v", s)
+	}
+	// 48 failures in a row: no good numbers left in the window, so the headline is null.
+	now := time.Now().Unix()
+	for i := 0; i < 48; i++ {
+		a.saveTest(Test{TS: now - int64(47-i)*60, OK: 0, Err: "timeout"})
+	}
+	if s := get(); s.Status != "warn" || s.Headline.Value != nil {
+		t.Fatalf("all failed: %+v", s)
+	}
+}

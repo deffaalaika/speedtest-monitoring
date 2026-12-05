@@ -253,7 +253,7 @@ function buildRange() {
 
 async function load() {
   try {
-    const r = await fetch('/api/data' + (rangeH ? '?hours=' + rangeH : ''), {cache: 'no-store'});
+    const r = await fetch('api/data' + (rangeH ? '?hours=' + rangeH : ''), {cache: 'no-store'});
     D = await r.json();
     rangeH = D.retention / 3600;      // what the server actually served (it clamps to what is stored)
     skew = D.now - Date.now() / 1000;   // selisih jam server vs HP/browser
@@ -325,7 +325,7 @@ function pager(el, p, total, fn) {
 async function loadTests() {
   try {
     const p = pg.t, q = new URLSearchParams({limit: p.size, offset: p.n * p.size, hours: rangeH || '', status: $('#fStatus').value, sort: $('#fSort').value});
-    const r = await (await fetch('/api/tests?' + q, {cache: 'no-store'})).json();
+    const r = await (await fetch('api/tests?' + q, {cache: 'no-store'})).json();
     const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
     if (p.n > last) { p.n = last; return loadTests(); }   // data terhapus (prune) -> mundur ke halaman valid
     $('#rows').innerHTML = r.rows.map(t => {
@@ -342,7 +342,7 @@ async function loadTests() {
 async function loadEvents() {
   try {
     const p = pg.e, q = new URLSearchParams({limit: p.size, offset: p.n * p.size, hours: rangeH || ''});
-    const r = await (await fetch('/api/events?' + q, {cache: 'no-store'})).json();
+    const r = await (await fetch('api/events?' + q, {cache: 'no-store'})).json();
     const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
     if (p.n > last) { p.n = last; return loadEvents(); }
     const L = {anomaly:'Anomaly', alert:'Alert', reminder:'Reminder', recovery:'Recovered', blip:'Blip', suppressed:'Held back'};

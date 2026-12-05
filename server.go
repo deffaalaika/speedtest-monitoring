@@ -81,6 +81,54 @@ func (a *App) apiData(window time.Duration) map[string]any {
 	}
 }
 
+// apiSummary is the small status card a dashboard hub (such as homelab) shows for this app.
+// status is idle (no tests yet), ok, warn (the latest test failed, looks suspicious, or is stale) or
+// alert (a confirmed anomaly is active). Stale means older than two intervals plus two hours, which
+// leaves room for a rate-limit rest; past that the scheduler is stuck even though the process answers. The numbers come from the latest successful test, and series
+// holds the download speeds of the last 24 hours, oldest first, with null for failed tests.
+func (a *App) apiSummary() map[string]any {
+	rows := a.testsSince(time.Now().Add(-24 * time.Hour))
+	series := make([]*float64, 0, len(rows))
+	for _, r := range rows {
+		series = append(series, r.Down)
+	}
+
+	recent := a.recentTests(48) // oldest first; also covers a monitor that was off for a day
+	var good *Test
+	for i := len(recent) - 1; i >= 0 && good == nil; i-- {
+		if recent[i].OK == 1 && recent[i].Down != nil {
+			good = &recent[i]
+		}
+	}
+	status, updated := "idle", int64(0)
+	if n := len(recent); n > 0 {
+		last := recent[n-1]
+		status, updated = "ok", last.TS
+		stale := time.Since(time.Unix(last.TS, 0)) > 2*a.cfg.Interval+2*time.Hour
+		if last.OK == 0 || last.Flag != "" || stale {
+			status = "warn"
+		}
+	}
+	if a.kvGet("alert_active", "") != "" {
+		status = "alert"
+	}
+
+	var down, up, ping *float64
+	if good != nil {
+		down, up, ping = good.Down, good.Up, good.Ping
+	}
+	return map[string]any{
+		"status":   status,
+		"updated":  updated,
+		"headline": map[string]any{"label": "Download", "value": down, "unit": "Mbps", "target": a.cfg.Plan},
+		"metrics": []map[string]any{
+			{"label": "Upload", "value": up, "unit": "Mbps"},
+			{"label": "Ping", "value": ping, "unit": "ms"},
+		},
+		"series": series,
+	}
+}
+
 // page returns one page of the whole stored history (newest first), not just the dashboard window.
 // Optional filters: hours (range), status=issues|failed (tests only), sort (tests: newest, oldest,
 // down, up, ping; events: newest, oldest). Sort and status values are whitelisted, never interpolated.
@@ -146,6 +194,7 @@ func (a *App) handler() http.Handler {
 		w.Write(index)
 	})
 	mux.HandleFunc("GET /api/data", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.apiData(a.rangeOf(r, a.cfg.Display))) })
+	mux.HandleFunc("GET /api/summary", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.apiSummary()) })
 	mux.HandleFunc("GET /api/tests", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, a.page(r, "tests", func(s rowScanner) (any, error) { return scanTest(s) }))
 	})
