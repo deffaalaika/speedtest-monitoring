@@ -7,8 +7,9 @@
 <meta name="theme-color" content="#07080a">
 <title>Speedtest</title>
 <style>
-/* The homelab kit's tokens, so the page looks the same when opened directly at 127.0.0.1:8765
-   (the hub's /assets/kit.css below wins when it is reachable). See DESIGN.md in the homelab repo. */
+/* Design tokens shared with the hub this app usually runs behind. When the page is served through
+   that hub, /assets/kit.css below supplies the same values; run on its own, that link 404s and these
+   defaults apply, so the page looks the same either way. */
 :root{--bg:#07080a;--s1:#0e0f11;--s2:#141518;--s3:#1b1c20;--line:#232529;--line2:#2e3035;--ink:#f4f4f6;--body:#cdcdcf;--mute:#8f9095;--ok:#59d499;--warn:#ffc533;--alert:#ff6161;
   --c-sky:#57c1ff;--c-coral:#ff8f66;--c-indigo:#9d8cff;--font:Inter,-apple-system,BlinkMacSystemFont,system-ui,sans-serif}
 </style>

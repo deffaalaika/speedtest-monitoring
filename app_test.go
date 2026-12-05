@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -425,6 +426,24 @@ func TestPageLinksKit(t *testing.T) {
 	for _, bad := range []string{"text-transform:uppercase", "--mono:"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("page still has %s", bad)
+		}
+	}
+}
+
+func TestPageVarsAreDefined(t *testing.T) {
+	page, _ := webFS.ReadFile("web/index.html")
+	defined := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(--[a-z0-9-]+)\s*:`).FindAllStringSubmatch(string(page), -1) {
+		defined[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`var\((--[a-z0-9-]+)`).FindAllStringSubmatch(string(page), -1) {
+		if !defined[m[1]] {
+			t.Errorf("var(%s) is used but not defined in the page, so it breaks without the hub's kit", m[1])
+		}
+	}
+	for _, m := range regexp.MustCompile(`css\('(--[a-z0-9-]+)'\)`).FindAllStringSubmatch(string(page), -1) {
+		if !defined[m[1]] {
+			t.Errorf("charts read %s, which the page does not define", m[1])
 		}
 	}
 }
