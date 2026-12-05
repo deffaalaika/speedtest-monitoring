@@ -82,8 +82,9 @@ func (a *App) apiData(window time.Duration) map[string]any {
 }
 
 // apiSummary is the small status card a dashboard hub (such as homelab) shows for this app.
-// status is idle (no tests yet), ok, warn (the latest test failed or looks suspicious) or alert
-// (a confirmed anomaly is active). The numbers come from the latest successful test, and series
+// status is idle (no tests yet), ok, warn (the latest test failed, looks suspicious, or is stale) or
+// alert (a confirmed anomaly is active). Stale means older than two intervals plus two hours, which
+// leaves room for a rate-limit rest; past that the scheduler is stuck even though the process answers. The numbers come from the latest successful test, and series
 // holds the download speeds of the last 24 hours, oldest first, with null for failed tests.
 func (a *App) apiSummary() map[string]any {
 	rows := a.testsSince(time.Now().Add(-24 * time.Hour))
@@ -103,7 +104,8 @@ func (a *App) apiSummary() map[string]any {
 	if n := len(recent); n > 0 {
 		last := recent[n-1]
 		status, updated = "ok", last.TS
-		if last.OK == 0 || last.Flag != "" {
+		stale := time.Since(time.Unix(last.TS, 0)) > 2*a.cfg.Interval+2*time.Hour
+		if last.OK == 0 || last.Flag != "" || stale {
 			status = "warn"
 		}
 	}

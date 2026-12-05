@@ -377,3 +377,34 @@ func TestSummaryForHub(t *testing.T) {
 		t.Fatalf("alert: %q", s.Status)
 	}
 }
+
+func TestSummaryStaleAndAllFailed(t *testing.T) {
+	a := newTestApp(t)
+	h := a.handler()
+	get := func() (s struct {
+		Status   string `json:"status"`
+		Headline struct {
+			Value *float64 `json:"value"`
+		} `json:"headline"`
+	}) {
+		req := httptest.NewRequest(http.MethodGet, "/api/summary", nil)
+		req.Host = "localhost"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		json.Unmarshal(rec.Body.Bytes(), &s)
+		return s
+	}
+	// Last good test 4 hours ago with a 30 min interval: the scheduler is stuck.
+	a.saveTest(Test{TS: time.Now().Add(-4 * time.Hour).Unix(), OK: 1, Down: f(265), Up: f(280), Ping: f(5)})
+	if s := get(); s.Status != "warn" || s.Headline.Value == nil {
+		t.Fatalf("stale: %+v", s)
+	}
+	// 48 failures in a row: no good numbers left in the window, so the headline is null.
+	now := time.Now().Unix()
+	for i := 0; i < 48; i++ {
+		a.saveTest(Test{TS: now - int64(47-i)*60, OK: 0, Err: "timeout"})
+	}
+	if s := get(); s.Status != "warn" || s.Headline.Value != nil {
+		t.Fatalf("all failed: %+v", s)
+	}
+}
