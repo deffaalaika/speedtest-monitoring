@@ -506,6 +506,11 @@ bind($('#cSpeed')); bind($('#cPing'));
 window.addEventListener('resize', drawAll);
 
 load(); setInterval(tickNext, 1000);
+// Pull to refresh from the home screen (the hub's kit.js, loaded deferred, so set once it ran):
+// fetch everything again and keep the chosen range, pages, filter and sort instead of reloading.
+addEventListener('DOMContentLoaded', () => {
+  if (window.kit) kit.onRefresh = () => Promise.all([load(), loadTests(), loadEvents()]);
+});
 </script>
 </body>
 </html>
