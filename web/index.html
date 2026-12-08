@@ -14,6 +14,8 @@
   --c-sky:#57c1ff;--c-coral:#ff8f66;--c-indigo:#9d8cff;--font:Inter,-apple-system,BlinkMacSystemFont,system-ui,sans-serif}
 </style>
 <link rel="stylesheet" href="/assets/kit.css">
+<!-- The hub's kit.js gives the page pull to refresh when it is opened from the home screen; on its own the link 404s and nothing changes. -->
+<script src="/assets/kit.js" defer></script>
 <style>
 :root{
   --panel:var(--s1); --text:var(--ink); --faint:var(--mute);
@@ -504,6 +506,11 @@ bind($('#cSpeed')); bind($('#cPing'));
 window.addEventListener('resize', drawAll);
 
 load(); setInterval(tickNext, 1000);
+// Pull to refresh from the home screen (the hub's kit.js, loaded deferred, so set once it ran):
+// fetch everything again and keep the chosen range, pages, filter and sort instead of reloading.
+addEventListener('DOMContentLoaded', () => {
+  if (window.kit) kit.onRefresh = () => Promise.all([load(), loadTests(), loadEvents()]);
+});
 </script>
 </body>
 </html>
