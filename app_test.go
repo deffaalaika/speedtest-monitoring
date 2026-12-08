@@ -418,7 +418,7 @@ func TestPageLinksKit(t *testing.T) {
 	rec := httptest.NewRecorder()
 	a.handler().ServeHTTP(rec, req)
 	body := rec.Body.String()
-	for _, want := range []string{`<link rel="stylesheet" href="/assets/kit.css">`, `--bg:#07080a`} {
+	for _, want := range []string{`<link rel="stylesheet" href="/assets/kit.css">`, `<script src="/assets/kit.js" defer></script>`, `--bg:#07080a`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %s", want)
 		}
