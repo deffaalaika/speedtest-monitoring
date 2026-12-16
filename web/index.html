@@ -279,18 +279,17 @@ async function load() {
 }
 
 // Maintenance windows come from the ISP and are entered with the maint CLI. Times shown are local.
-const dayHm = ts => { const d = new Date(ts * 1000); return DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MON[d.getMonth()] + ' ' + hm(ts); };
 function maintNow() {
   return (D.maint || []).find(m => !m.closed && D.now >= m.start && D.now < m.end + D.grace);
 }
 function maintBanner() {
   const el = $('#mnt'), m = maintNow();
   let html = '';
-  if (m && D.now < m.end) html = `<b>Maintenance now</b> until ${hm(m.end)}. Tests keep running but are marked, and no alert emails are sent.`;
-  else if (m) html = `<b>Maintenance window over.</b> Still watching: a healthy test ends it, a bad one is not alerted for ${Math.round(D.grace / 60)} min after ${hm(m.end)}.`;
+  if (m && D.now < m.end) html = `<b>Maintenance now</b> until ${esc(m.end_hm)}. Tests keep running but are marked, and no alert emails are sent.`;
+  else if (m) html = `<b>Maintenance window over.</b> Still watching: a healthy test ends it, a bad one is not alerted for ${Math.round(D.grace / 60)} min after ${esc(m.end_hm)}.`;
   else {
-    const up = (D.maint || []).filter(x => !x.closed && x.start > D.now).sort((a, b) => a.start - b.start)[0];
-    if (up) html = `<b>Maintenance planned</b> ${dayHm(up.start)}\u2013${hm(up.end)}, from your ISP. Tests during that time are marked and no alert emails are sent.`;
+    const up = (D.maint || []).filter(x => !x.closed && x.start > D.now && x.start - D.now < 48 * 3600).sort((a, b) => a.start - b.start)[0];
+    if (up) html = `<b>Maintenance planned</b> ${esc(up.label)}, from your ISP. Tests during that time are marked and no alert emails are sent.`;
   }
   if (m && m.note) html += ` <span>${esc(m.note)}</span>`;
   el.innerHTML = html; el.style.display = html ? 'block' : 'none';

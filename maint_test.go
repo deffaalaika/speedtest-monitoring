@@ -102,3 +102,38 @@ func TestMaintNoticeAndCLI(t *testing.T) {
 		t.Fatal("rm failed")
 	}
 }
+
+func TestMaintGate(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.SMTPUser = ""
+	now := time.Now()
+	id, _ := a.addMaint(now.Add(-2*time.Hour).Unix(), now.Add(-10*time.Minute).Unix(), "")
+
+	// healthy test in grace closes the window, stretches its end, and is handled normally
+	good := Test{TS: now.Unix(), OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
+	if a.maintGate(&good, nil) || good.Flag != "" {
+		t.Fatal("healthy test in grace must fall through unflagged")
+	}
+	m := a.listMaint(0)[0]
+	if !m.Closed || m.End < now.Unix() || m.ID != id {
+		t.Fatalf("window not closed with end stretched: %+v", m)
+	}
+	if mm, _ := a.maintAt(now.Unix()); mm != nil {
+		t.Fatal("closed window still covers tests")
+	}
+
+	// healthy test inside an active window clears an alert raised before it
+	a.addMaint(now.Add(-time.Hour).Unix(), now.Add(time.Hour).Unix(), "")
+	a.kvSet("alert_active", "loud")
+	a.kvSet("alert_since", now.Add(-3*time.Hour).Unix())
+	ok := Test{TS: now.Unix() + 1, OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
+	if !a.maintGate(&ok, nil) || ok.Flag != "maint" {
+		t.Fatal("test in active window must be flagged maint")
+	}
+	if a.kvGet("alert_active", "") != "" {
+		t.Fatal("healthy maint test must clear the earlier alert")
+	}
+	if m := a.listMaint(0); m[len(m)-1].Label == "" || m[len(m)-1].EndHM == "" {
+		t.Fatal("label and end_hm must be filled for the page")
+	}
+}

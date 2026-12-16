@@ -19,6 +19,8 @@ type Maint struct {
 	End    int64  `json:"end"`
 	Note   string `json:"note"`
 	Closed bool   `json:"closed"` // ended early: a healthy test showed up in the grace period
+	Label  string `json:"label"`  // window in this machine's local time, e.g. "Thu 17 Dec 01:00\u201305:00 WIB"
+	EndHM  string `json:"end_hm"` // end time only, local
 }
 
 // maintPhase is "active" between Start and End, "grace" for maintGrace after End, else "".
@@ -58,6 +60,7 @@ func (a *App) listMaint(since int64) []Maint {
 		var c int
 		if rows.Scan(&m.ID, &m.Start, &m.End, &m.Note, &c) == nil {
 			m.Closed = c == 1
+			m.Label, m.EndHM = fmtWindow(m), time.Unix(m.End, 0).Format("15:04")
 			out = append(out, m)
 		}
 	}
@@ -74,7 +77,33 @@ func (a *App) maintAt(ts int64) (*Maint, string) {
 	return nil, ""
 }
 
-func (a *App) closeMaint(id int64) { a.db.Exec("UPDATE maintenance SET closed=1 WHERE id=?", id) }
+// closeMaint ends a window early at ts (the healthy test that proved the line is back).
+func (a *App) closeMaint(id, ts int64) {
+	a.db.Exec("UPDATE maintenance SET closed=1, end=MAX(end,?) WHERE id=?", ts, id)
+}
+
+// maintGate decides whether test t belongs to a maintenance window. If so it flags and stores it
+// (no retest, no alert, no baseline) and returns true; the caller stops. A healthy test in the grace
+// period closes the window and returns false so normal handling resumes. A healthy test inside the
+// window still clears an alert that was raised before it started.
+func (a *App) maintGate(t *Test, reasons []string) bool {
+	m, phase := a.maintAt(t.TS)
+	if m == nil {
+		return false
+	}
+	if phase == "grace" && len(reasons) == 0 {
+		a.closeMaint(m.ID, t.TS)
+		a.addEvent("maintenance", "Maintenance over, connection healthy")
+		return false
+	}
+	t.Flag = "maint"
+	a.saveTest(*t)
+	a.log.Info("test during maintenance", "phase", phase, "ok", t.OK)
+	if len(reasons) == 0 && a.kvGet("alert_active", "") != "" {
+		a.handleState(false, *t, nil, a.baseline())
+	}
+	return true
+}
 
 func (a *App) delMaint(id int64) bool {
 	res, err := a.db.Exec("DELETE FROM maintenance WHERE id=?", id)
@@ -105,7 +134,7 @@ func (a *App) maintNotice(now time.Time) string {
 
 func fmtWindow(m Maint) string {
 	s, e := time.Unix(m.Start, 0), time.Unix(m.End, 0)
-	return s.Format("Mon 2 Jan 15:04") + "–" + e.Format("15:04")
+	return s.Format("Mon 2 Jan 15:04") + "–" + e.Format("15:04 MST")
 }
 
 const maintUsage = `usage: speedtest-monitoring maint list

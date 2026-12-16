@@ -127,16 +127,8 @@ func (a *App) cycle(ctx context.Context) {
 		a.throttles = 0
 	}
 	reasons := evaluate(t, base, a.cfg)
-	if m, phase := a.maintAt(t.TS); m != nil {
-		if phase == "grace" && len(reasons) == 0 {
-			a.closeMaint(m.ID)
-			a.addEvent("maintenance", "Maintenance over, connection healthy")
-		} else {
-			t.Flag = "maint" // planned: no retest, no email, no baseline
-			a.saveTest(t)
-			a.log.Info("test during maintenance", "phase", phase, "ok", t.OK)
-			return
-		}
+	if a.maintGate(&t, reasons) {
+		return
 	}
 	if len(reasons) > 0 {
 		t.Flag = "suspect"
@@ -170,13 +162,12 @@ func (a *App) cycle(ctx context.Context) {
 		// Cannot confirm. Do not alert on an unconfirmed dip; the next run decides.
 		return
 	}
-	if m, _ := a.maintAt(t2.TS); m != nil { // maintenance began while waiting for the confirmation
-		t.Flag, t2.Flag = "maint", "maint"
+	reasons2 := evaluate(t2, base, a.cfg)
+	if a.maintGate(&t2, reasons2) { // maintenance began while waiting for the confirmation
+		t.Flag = "maint"
 		a.saveTest(t)
-		a.saveTest(t2)
 		return
 	}
-	reasons2 := evaluate(t2, base, a.cfg)
 	confirmed := len(reasons2) > 0
 	if confirmed {
 		t2.Flag = "anomaly"
