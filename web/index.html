@@ -71,7 +71,7 @@ td{padding:7px 0;border-bottom:1px solid var(--line);text-align:right;white-spac
 th:first-child,td:first-child{text-align:left}
 td.srv{text-align:left;color:var(--mute);overflow:hidden;text-overflow:ellipsis;max-width:200px;padding-left:16px}
 th.srv{text-align:left;padding-left:16px}
-tr.bad td{color:var(--bad)} tr.sus td{color:var(--warn)}
+tr.bad td{color:var(--bad)} tr.sus td{color:var(--warn)} tr.mnt td{color:var(--faint)}
 .tag{font-size:12px;padding:1px 6px;border-radius:3px;border:1px solid currentColor}
 .ev{list-style:none;margin:0;padding:0}
 .ev li{display:grid;grid-template-columns:78px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
@@ -93,6 +93,8 @@ button:focus-visible,select:focus-visible{outline:2px solid color-mix(in oklab,v
 .pager button:hover:not(:disabled){background:var(--s3)}
 .pager button:disabled{color:var(--faint);cursor:default;opacity:.5}
 .empty{color:var(--faint);padding:14px 0;font-size:13px}
+#mnt{display:none;margin:0 0 14px;padding:10px 14px;border:1px solid color-mix(in oklab,var(--warn) 40%,transparent);background:color-mix(in oklab,var(--warn) 9%,transparent);border-radius:10px;font-size:14px;line-height:1.5} #mnt b{color:var(--warn);font-weight:500} #mnt span{color:var(--faint)}
+#mnt{display:none;margin-top:14px;padding:10px 14px;border:1px solid color-mix(in oklab,var(--warn) 40%,var(--line));background:color-mix(in oklab,var(--warn) 9%,var(--s1));border-radius:10px;font-size:14px;line-height:1.5} #mnt b{color:var(--warn);font-weight:500} #mnt span{color:var(--faint)}
 #off{display:none;margin-top:14px;padding:10px 14px;border:1px solid color-mix(in oklab,var(--alert) 50%,var(--line));background:color-mix(in oklab,var(--alert) 12%,var(--s1));color:var(--ink);border-radius:10px;font-size:14px}
 
 /* Desktop: two panes side by side, fits viewport, no page scroll */
@@ -149,6 +151,7 @@ button:focus-visible,select:focus-visible{outline:2px solid color-mix(in oklab,v
       <span id="next" class="mono"></span>
     </div>
   </header>
+  <div id="mnt" role="status"></div>
   <div id="off">Monitor not responding. This page will reconnect automatically.</div>
 
   <div class="main">
@@ -275,6 +278,23 @@ async function load() {
   loadTimer = setTimeout(load, busy ? 4000 : 20000);   // lebih sering pas tes lagi jalan
 }
 
+// Maintenance windows come from the ISP and are entered with the maint CLI. Times shown are local.
+function maintNow() {
+  return (D.maint || []).find(m => !m.closed && D.now >= m.start && D.now < m.end + D.grace);
+}
+function maintBanner() {
+  const el = $('#mnt'), m = maintNow();
+  let html = '';
+  if (m && D.now < m.end) html = `<b>Maintenance now</b> until ${esc(m.end_hm)}. Tests keep running but are marked, and no alert emails are sent.`;
+  else if (m) html = `<b>Maintenance window over.</b> Still watching: a healthy test ends it, a bad one is not alerted for ${Math.round(D.grace / 60)} min after ${esc(m.end_hm)}.`;
+  else {
+    const up = (D.maint || []).filter(x => !x.closed && x.start > D.now && x.start - D.now < 48 * 3600).sort((a, b) => a.start - b.start)[0];
+    if (up) html = `<b>Maintenance planned</b> ${esc(up.label)}, from your ISP. Tests during that time are marked and no alert emails are sent.`;
+  }
+  if (m && m.note) html += ` <span>${esc(m.note)}</span>`;
+  el.innerHTML = html; el.style.display = html ? 'block' : 'none';
+}
+
 function render() {
   const rows = D.rows, last = rows[rows.length - 1];
   const lastOk = [...rows].reverse().find(r => r.ok);
@@ -288,9 +308,13 @@ function render() {
   if (D.alert) { dot.classList.add('bad'); txt = 'Anomaly ongoing'; }
   else if (last && !last.ok) { dot.classList.add('warn'); txt = 'Last test failed'; }
   else if (last && last.flag === 'suspect') { dot.classList.add('warn'); txt = 'Verifying'; }
-  if (D.running) { dot.classList.add('run'); txt = 'Testing…'; }
+  const mw = maintNow();
+  if (!D.alert && mw) { dot.className = 'dot'; txt = 'Maintenance'; }
+  if (D.running) { dot.classList.add('run'); txt = mw ? 'Testing (maintenance)…' : 'Testing…'; }
   if (!rows.length && !D.running) txt = 'Waiting for first test';
   $('#state').textContent = txt;
+
+  maintBanner();
 
   // hero
   const b = D.baseline;
@@ -338,11 +362,11 @@ async function loadTests() {
     const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
     if (p.n > last) { p.n = last; return loadTests(); }   // data terhapus (prune) -> mundur ke halaman valid
     $('#rows').innerHTML = r.rows.map(t => {
-      const cls = !t.ok || t.flag === 'anomaly' ? 'bad' : t.flag === 'suspect' ? 'sus' : '';
-      const tag = !t.ok ? 'failed' : t.flag === 'anomaly' ? 'anomaly' : t.flag === 'suspect' ? 'blip' : '';
+      const cls = t.flag === 'maint' ? 'mnt' : !t.ok || t.flag === 'anomaly' ? 'bad' : t.flag === 'suspect' ? 'sus' : '';
+      const tag = t.flag === 'maint' ? 'maintenance' : !t.ok ? 'failed' : t.flag === 'anomaly' ? 'anomaly' : t.flag === 'suspect' ? 'blip' : '';
       return t.ok
         ? `<tr class="${cls} mono"><td>${dm(t.ts)}</td><td>${f(t.down)}</td><td>${f(t.up)}</td><td>${f(t.ping)}</td><td class="srv hide-s" style="font-family:var(--sans)">${esc(t.server)}</td><td>${tag ? `<span class="tag">${tag}</span>` : ''}</td></tr>`
-        : `<tr class="bad mono"><td>${dm(t.ts)}</td><td colspan="3" style="text-align:left;white-space:normal;word-break:break-word">${esc(t.err)}</td><td class="hide-s"></td><td><span class="tag">failed</span></td></tr>`;
+        : `<tr class="${cls} mono"><td>${dm(t.ts)}</td><td colspan="3" style="text-align:left;white-space:normal;word-break:break-word">${esc(t.err)}</td><td class="hide-s"></td><td><span class="tag">${tag}</span></td></tr>`;
     }).join('') || `<tr><td colspan="6" class="empty">${$('#fStatus').value ? 'No matching tests in this range.' : 'No data yet.'}</td></tr>`;
     pager($('#pgT'), p, r.total, loadTests);
   } catch (e) {}
@@ -432,6 +456,14 @@ function chart(canvas, series, o) {
     c.strokeStyle = css('--line2'); c.setLineDash([4, 4]); c.beginPath(); c.moveTo(L, Y(o.plan)); c.lineTo(W - R, Y(o.plan)); c.stroke(); c.setLineDash([]);
     c.fillStyle = css('--faint'); c.textAlign = 'right'; c.textBaseline = 'bottom'; c.fillText('plan ' + o.plan, W - R - 2, Y(o.plan) - 3);
   }
+  // maintenance windows: soft amber band behind the lines
+  (D.maint || []).forEach(m => {
+    const a = Math.max(m.start, t0), e = Math.min(m.end + (m.closed ? 0 : D.grace), t1);
+    if (e <= a) return;
+    c.fillStyle = css('--warn'); c.globalAlpha = .09;
+    c.fillRect(X(a), T, X(e) - X(a), H - T - B);
+    c.globalAlpha = 1;
+  });
   // series
   const gap = D.interval * 2.6;
   series.forEach(s => {
@@ -456,7 +488,7 @@ function chart(canvas, series, o) {
   });
   // gagal = tanda merah di dasar
   c.fillStyle = css('--bad');
-  rows.forEach(r => { if (!r.ok) c.fillRect(X(r.ts) - 1, H - B - 14, 2, 14); });
+  rows.forEach(r => { if (!r.ok && r.flag !== 'maint') c.fillRect(X(r.ts) - 1, H - B - 14, 2, 14); });
   c.globalAlpha = 1;
   // crosshair
   if (hoverTs != null) {
@@ -492,7 +524,7 @@ function bind(canvas) {
     if (!r) return;
     const box = canvas.parentElement.getBoundingClientRect();
     tip.innerHTML = `<div class="t">${dm(r.ts)}</div>` + (r.ok
-      ? `<div class="mono"><span style="color:var(--down)">↓ ${f(r.down)}</span> &nbsp;<span style="color:var(--up)">↑ ${f(r.up)}</span> &nbsp;<span style="color:var(--ping)">${f(r.ping)} ms</span></div><div style="color:var(--faint)">${esc(r.server)}${r.flag ? ' · ' + (r.flag === 'anomaly' ? 'anomaly' : 'blip') : ''}</div>`
+      ? `<div class="mono"><span style="color:var(--down)">↓ ${f(r.down)}</span> &nbsp;<span style="color:var(--up)">↑ ${f(r.up)}</span> &nbsp;<span style="color:var(--ping)">${f(r.ping)} ms</span></div><div style="color:var(--faint)">${esc(r.server)}${r.flag ? ' · ' + (r.flag === 'anomaly' ? 'anomaly' : r.flag === 'maint' ? 'maintenance' : 'blip') : ''}</div>`
       : `<div style="color:var(--bad)">failed: ${esc(r.err)}</div>`);
     tip.style.display = 'block';
     const x = canvas._x.X(r.ts), w = tip.offsetWidth;

@@ -38,10 +38,12 @@ func main() {
 			json.NewEncoder(os.Stdout).Encode(a.runTest(ctx))
 		case "once-cf": // one Cloudflare test, print it, store nothing
 			json.NewEncoder(os.Stdout).Encode(a.runCloudflareTest(ctx))
+		case "maint": // manage planned maintenance windows
+			os.Exit(a.maintCLI(os.Args[2:]))
 		case "test-mail", "--test-mail": // send a sample alert to check SMTP settings
 			a.testMail()
 		default:
-			fmt.Fprintln(os.Stderr, "usage: speedtest-monitoring [once | test-mail | version]")
+			fmt.Fprintln(os.Stderr, "usage: speedtest-monitoring [once | maint | test-mail | version]")
 			os.Exit(2)
 		}
 		return

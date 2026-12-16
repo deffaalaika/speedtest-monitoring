@@ -1,0 +1,180 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+// maintGrace is how long after a window's end a bad test is still treated as part of the
+// maintenance (ISPs overrun). A healthy test inside the grace closes the window early.
+const maintGrace = 30 * time.Minute
+
+// Maint is a planned maintenance window announced by the ISP. Tests inside it are flagged
+// "maint" and never alert, retest or enter the baseline.
+type Maint struct {
+	ID     int64  `json:"id"`
+	Start  int64  `json:"start"`
+	End    int64  `json:"end"`
+	Note   string `json:"note"`
+	Closed bool   `json:"closed"` // ended early: a healthy test showed up in the grace period
+	Label  string `json:"label"`  // window in this machine's local time, e.g. "Thu 17 Dec 01:00\u201305:00 WIB"
+	EndHM  string `json:"end_hm"` // end time only, local
+}
+
+// maintPhase is "active" between Start and End, "grace" for maintGrace after End, else "".
+// A window that was closed early is never in any phase.
+func maintPhase(m Maint, ts int64) string {
+	switch {
+	case m.Closed:
+		return ""
+	case ts >= m.Start && ts < m.End:
+		return "active"
+	case ts >= m.End && ts < m.End+int64(maintGrace.Seconds()):
+		return "grace"
+	}
+	return ""
+}
+
+func (a *App) addMaint(start, end int64, note string) (int64, error) {
+	if end <= start {
+		return 0, fmt.Errorf("end must be after start")
+	}
+	res, err := a.db.Exec("INSERT INTO maintenance(start,end,note,created) VALUES(?,?,?,?)", start, end, note, time.Now().Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (a *App) listMaint(since int64) []Maint {
+	rows, err := a.db.Query("SELECT id,start,end,COALESCE(note,''),closed FROM maintenance WHERE end+?>=? ORDER BY start", int64(maintGrace.Seconds()), since)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := []Maint{}
+	for rows.Next() {
+		var m Maint
+		var c int
+		if rows.Scan(&m.ID, &m.Start, &m.End, &m.Note, &c) == nil {
+			m.Closed = c == 1
+			m.Label, m.EndHM = fmtWindow(m), time.Unix(m.End, 0).Format("15:04")
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// maintAt returns the window (and its phase) that covers ts, or nil.
+func (a *App) maintAt(ts int64) (*Maint, string) {
+	for _, m := range a.listMaint(ts - 86400) {
+		if p := maintPhase(m, ts); p != "" {
+			return &m, p
+		}
+	}
+	return nil, ""
+}
+
+// closeMaint ends a window early at ts (the healthy test that proved the line is back).
+func (a *App) closeMaint(id, ts int64) {
+	a.db.Exec("UPDATE maintenance SET closed=1, end=MAX(end,?) WHERE id=?", ts, id)
+}
+
+// maintGate decides whether test t belongs to a maintenance window. If so it flags and stores it
+// (no retest, no alert, no baseline) and returns true; the caller stops. A healthy test in the grace
+// period closes the window and returns false so normal handling resumes. A healthy test inside the
+// window still clears an alert that was raised before it started.
+func (a *App) maintGate(t *Test, reasons []string) bool {
+	m, phase := a.maintAt(t.TS)
+	if m == nil {
+		return false
+	}
+	if phase == "grace" && len(reasons) == 0 {
+		a.closeMaint(m.ID, t.TS)
+		a.addEvent("maintenance", "Maintenance over, connection healthy")
+		return false
+	}
+	t.Flag = "maint"
+	a.saveTest(*t)
+	a.log.Info("test during maintenance", "phase", phase, "ok", t.OK)
+	if len(reasons) == 0 && a.kvGet("alert_active", "") != "" {
+		a.handleState(false, *t, nil, a.baseline())
+	}
+	return true
+}
+
+func (a *App) delMaint(id int64) bool {
+	res, err := a.db.Exec("DELETE FROM maintenance WHERE id=?", id)
+	if err != nil {
+		return false
+	}
+	n, _ := res.RowsAffected()
+	return n > 0
+}
+
+// maintNotice is the one-line heads-up for the hub and the page: the running window, or the next
+// one starting within two days. Empty when there is nothing to say.
+func (a *App) maintNotice(now time.Time) string {
+	for _, m := range a.listMaint(now.Unix() - 86400) {
+		end := time.Unix(m.End, 0)
+		switch maintPhase(m, now.Unix()) {
+		case "active":
+			return "Maintenance until " + end.Format("15:04")
+		case "grace":
+			return "Maintenance over, still watching"
+		}
+		if !m.Closed && m.Start > now.Unix() && m.Start-now.Unix() < 48*3600 {
+			return "Maintenance " + fmtWindow(m)
+		}
+	}
+	return ""
+}
+
+func fmtWindow(m Maint) string {
+	s, e := time.Unix(m.Start, 0), time.Unix(m.End, 0)
+	return s.Format("Mon 2 Jan 15:04") + "–" + e.Format("15:04 MST")
+}
+
+const maintUsage = `usage: speedtest-monitoring maint list
+       speedtest-monitoring maint add "2026-12-17 01:00" "2026-12-17 05:00" [note...]
+       speedtest-monitoring maint rm <id>
+times are local time of this machine`
+
+func (a *App) maintCLI(args []string) int {
+	switch {
+	case len(args) == 1 && args[0] == "list":
+		for _, m := range a.listMaint(0) {
+			st := ""
+			if m.Closed {
+				st = " (closed early)"
+			}
+			fmt.Printf("%d  %s  %s%s\n", m.ID, fmtWindow(m), m.Note, st)
+		}
+	case len(args) >= 3 && args[0] == "add":
+		s, err1 := time.ParseInLocation("2006-01-02 15:04", args[1], time.Local)
+		e, err2 := time.ParseInLocation("2006-01-02 15:04", args[2], time.Local)
+		if err1 != nil || err2 != nil {
+			fmt.Fprintln(os.Stderr, "bad time, use \"YYYY-MM-DD HH:MM\"")
+			return 2
+		}
+		id, err := a.addMaint(s.Unix(), e.Unix(), strings.Join(args[3:], " "))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "add failed:", err)
+			return 1
+		}
+		fmt.Printf("added %d: %s\n", id, fmtWindow(Maint{Start: s.Unix(), End: e.Unix()}))
+	case len(args) == 2 && args[0] == "rm":
+		var id int64
+		if _, err := fmt.Sscan(args[1], &id); err != nil || !a.delMaint(id) {
+			fmt.Fprintln(os.Stderr, "no such window")
+			return 1
+		}
+		fmt.Println("removed", id)
+	default:
+		fmt.Fprintln(os.Stderr, maintUsage)
+		return 2
+	}
+	return 0
+}

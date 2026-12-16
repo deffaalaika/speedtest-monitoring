@@ -127,6 +127,9 @@ func (a *App) cycle(ctx context.Context) {
 		a.throttles = 0
 	}
 	reasons := evaluate(t, base, a.cfg)
+	if a.maintGate(&t, reasons) {
+		return
+	}
 	if len(reasons) > 0 {
 		t.Flag = "suspect"
 	}
@@ -160,6 +163,11 @@ func (a *App) cycle(ctx context.Context) {
 		return
 	}
 	reasons2 := evaluate(t2, base, a.cfg)
+	if a.maintGate(&t2, reasons2) { // maintenance began while waiting for the confirmation
+		t.Flag = "maint"
+		a.saveTest(t)
+		return
+	}
 	confirmed := len(reasons2) > 0
 	if confirmed {
 		t2.Flag = "anomaly"
