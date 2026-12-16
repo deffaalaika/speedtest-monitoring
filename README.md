@@ -55,6 +55,18 @@ All alert, reminder and recovery emails sent on the same day share one subject (
 
 An alert email includes what failed and why, current speed against your normal speed against your plan, the server and ISP, and your last 10 results.
 
+## Planned maintenance
+
+When your ISP announces maintenance, register the window so it does not look like an outage:
+
+```bash
+speedtest-monitoring maint add "2026-12-17 01:00" "2026-12-17 05:00" "ISP network maintenance"
+speedtest-monitoring maint list
+speedtest-monitoring maint rm <id>
+```
+
+Times are local to the machine. During a window tests keep running (the numbers are useful evidence) but they are flagged `maint`: no retest, no alert, reminder or recovery email, and they stay out of the baseline. The dashboard shows a banner before and during the window, shades it on the charts, and `/api/summary` carries a `notice` line. If the maintenance overruns, bad tests in the 30 minutes after the end are still treated as maintenance; a healthy test in that grace period closes the window early, and after it normal alerting resumes.
+
 ## Quick start
 
 **Requirements**

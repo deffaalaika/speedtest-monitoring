@@ -23,7 +23,7 @@ type Test struct {
 	Server string   `json:"server"`
 	ISP    string   `json:"isp"`
 	Err    string   `json:"err"`
-	Flag   string   `json:"flag"` // "", "suspect" (unconfirmed) or "anomaly" (confirmed)
+	Flag   string   `json:"flag"` // "", "suspect" (unconfirmed), "anomaly" (confirmed) or "maint" (inside a maintenance window)
 }
 
 type Event struct {
@@ -50,7 +50,10 @@ CREATE TABLE IF NOT EXISTS events(
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS outbox(
 	id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER,
-	subject TEXT, text TEXT, html TEXT);`
+	subject TEXT, text TEXT, html TEXT);
+CREATE TABLE IF NOT EXISTS maintenance(
+	id INTEGER PRIMARY KEY AUTOINCREMENT, start INTEGER, end INTEGER, note TEXT,
+	created INTEGER, closed INTEGER NOT NULL DEFAULT 0);`
 
 func openDB(dir string) (*sql.DB, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -159,6 +162,7 @@ func (a *App) prune() {
 	cut := time.Now().Add(-a.cfg.Store).Unix()
 	a.db.Exec("DELETE FROM tests WHERE ts<?", cut)
 	a.db.Exec("DELETE FROM events WHERE ts<?", cut)
+	a.db.Exec("DELETE FROM maintenance WHERE end<?", cut)
 	a.db.Exec("DELETE FROM outbox WHERE created<?", time.Now().Add(-24*time.Hour).Unix())
 }
 

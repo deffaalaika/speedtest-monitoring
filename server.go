@@ -74,6 +74,8 @@ func (a *App) apiData(window time.Duration) map[string]any {
 		"retest_at": unix(st.RetestAt),
 		"alert":     a.kvGet("alert_active", ""),
 		"baseline":  a.baseline(),
+		"maint":     a.listMaint(time.Now().Add(-window).Unix()),
+		"grace":     maintGrace.Seconds(),
 		"rows":      rows,
 		"stats":     map[string]*stat{"down": statOf(d), "up": statOf(u), "ping": statOf(p)},
 		"ok_count":  len(d),
@@ -105,7 +107,7 @@ func (a *App) apiSummary() map[string]any {
 		last := recent[n-1]
 		status, updated = "ok", last.TS
 		stale := time.Since(time.Unix(last.TS, 0)) > 2*a.cfg.Interval+2*time.Hour
-		if last.OK == 0 || last.Flag != "" || stale {
+		if (last.Flag != "maint" && (last.OK == 0 || last.Flag != "")) || stale {
 			status = "warn"
 		}
 	}
@@ -120,6 +122,7 @@ func (a *App) apiSummary() map[string]any {
 	return map[string]any{
 		"status":   status,
 		"updated":  updated,
+		"notice":   a.maintNotice(time.Now()),
 		"headline": map[string]any{"label": "Download", "value": down, "unit": "Mbps", "target": a.cfg.Plan},
 		"metrics": []map[string]any{
 			{"label": "Upload", "value": up, "unit": "Mbps"},
