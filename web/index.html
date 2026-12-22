@@ -26,6 +26,8 @@
 html{background:var(--bg)}
 body{margin:0;background:var(--bg);color:var(--body);font:14px/1.45 var(--sans);font-feature-settings:"calt","kern","liga","ss03","cv11";-webkit-font-smoothing:antialiased}
 .wrap{max-width:1120px;margin:0 auto;padding:28px 24px 56px}
+html.k-nav-on .wrap{padding-top:8px}
+html.k-nav-on .k-nav{max-width:1120px;padding-left:24px;padding-right:24px}
 header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding-bottom:22px;border-bottom:1px solid var(--line)}
 h1{color:var(--ink);font-size:clamp(20px,2.2vw,24px);font-weight:600;margin:0;letter-spacing:-.015em}
 h1 span{color:var(--faint);font-weight:400;margin-left:10px}
@@ -99,6 +101,8 @@ button:focus-visible,select:focus-visible{outline:2px solid color-mix(in oklab,v
 
 /* Desktop: two panes side by side, fits viewport, no page scroll */
 @media(min-width:1100px) and (min-height:680px){
+  .k-nav{display:none}
+  html.k-nav-on .wrap{padding-top:18px}
   html,body{height:100%;overflow:hidden}
   .wrap{max-width:1760px;height:100vh;display:flex;flex-direction:column;padding:18px 28px 20px}
   header{padding-bottom:14px}
