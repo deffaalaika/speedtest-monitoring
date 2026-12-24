@@ -74,11 +74,11 @@ th:first-child,td:first-child{text-align:left}
 td.srv{text-align:left;color:var(--mute);overflow:hidden;text-overflow:ellipsis;max-width:200px;padding-left:16px}
 th.srv{text-align:left;padding-left:16px}
 tr.bad td{color:var(--bad)} tr.sus td{color:var(--warn)} tr.mnt td{color:var(--faint)}
-.tag{font-size:12px;padding:1px 6px;border-radius:3px;border:1px solid currentColor}
+.tag{font-size:13px;padding:1px 6px;border-radius:3px;border:1px solid currentColor}
 .ev{list-style:none;margin:0;padding:0}
 .ev li{display:grid;grid-template-columns:78px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
 .ev .tm{color:var(--faint)}
-.ev .anomaly,.ev .alert,.ev .reminder{color:var(--bad)} .ev .recovery{color:var(--good)} .ev .blip,.ev .suppressed{color:var(--warn)}
+.ev .anomaly,.ev .alert,.ev .reminder{color:var(--bad)} .ev .recovery{color:var(--good)} .ev .blip,.ev .suppressed,.ev .throttled,.ev .unconfirmed,.ev .undelivered{color:var(--warn)}
 .toolbar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-top:20px}
 .seg{display:inline-flex;gap:2px;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:3px;overflow:hidden;max-width:100%}
 .seg button{font:inherit;font-size:13px;color:var(--mute);background:transparent;border:0;border-radius:7px;padding:0 12px;height:30px;cursor:pointer;white-space:nowrap}
@@ -87,6 +87,7 @@ tr.bad td{color:var(--bad)} tr.sus td{color:var(--warn)} tr.mnt td{color:var(--f
 .hint{color:var(--faint);font-size:13px}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 select{font:inherit;font-size:13px;color:var(--ink);background:var(--s1);border:1px solid var(--line2);border-radius:8px;padding:0 10px;height:34px;cursor:pointer;color-scheme:dark}
+@media(pointer:coarse){select{font-size:16px;height:38px}}   /* below 16px, iPhone Safari zooms the page in when a select is tapped */
 select:hover{background:var(--s2)}
 button:focus-visible,select:focus-visible{outline:2px solid color-mix(in oklab,var(--ink) 70%,transparent);outline-offset:2px}
 .pager{display:flex;align-items:center;gap:8px;padding-top:12px;font-size:13px;color:var(--mute)}
@@ -399,7 +400,7 @@ async function loadEvents() {
     if (q.get('hours') !== String(rangeH || '')) return;   // another range was chosen meanwhile
     const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
     if (p.n > last) { p.n = last; return loadEvents(); }
-    const L = {anomaly:'Anomaly', alert:'Alert', reminder:'Reminder', recovery:'Recovered', blip:'Blip', suppressed:'Held back'};
+    const L = {anomaly:'Anomaly', alert:'Alert', reminder:'Reminder', recovery:'Recovered', blip:'Blip', suppressed:'Held back', throttled:'Rate limited', fallback:'Fallback', maintenance:'Maintenance', unconfirmed:'Not confirmed', undelivered:'Not sent'};
     $('#events').innerHTML = r.rows.length ? r.rows.map(e =>
       `<li><span class="tm mono">${dm(e.ts)}</span><span class="${e.kind}"><b style="font-weight:600">${L[e.kind] || e.kind}</b> <span style="color:var(--mute)">${esc(e.msg)}</span></span></li>`).join('')
       : '<li class="empty" style="display:block">No events in this range. All good.</li>';
@@ -440,7 +441,7 @@ function chart(canvas, series, o) {
   const step = niceStep(max * 1.05, o.ticks), ymax = Math.ceil(max * 1.05 / step) * step;
   const Y = v => T + (1 - v / ymax) * (H - T - B);
 
-  c.font = '12px ' + css('--sans'); c.textBaseline = 'middle';
+  c.font = '13px ' + css('--sans'); c.textBaseline = 'middle';
   c.strokeStyle = css('--line'); c.fillStyle = css('--faint'); c.lineWidth = 1;
   c.textAlign = 'right';
   for (let v = 0; v <= ymax + 1e-6; v += step) {
