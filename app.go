@@ -193,8 +193,11 @@ func (a *App) handleState(confirmed bool, t Test, reasons []string, base *Baseli
 		if active == "" {
 			a.kvSet("alert_since", t.TS)
 		}
-		last := time.Unix(int64(a.kvFloat("last_alert_ts")), 0)
-		cooled := now.Sub(last) > a.cfg.Cooldown || last.After(now) // in the future: the clock was wrong back then
+		over := func(key string, wait time.Duration) bool { // a time in the future means the clock was wrong back then
+			last := time.Unix(int64(a.kvFloat(key)), 0)
+			return now.Sub(last) > wait || last.After(now)
+		}
+		cooled := over("last_alert_ts", a.cfg.Cooldown)
 		switch {
 		case active != "loud" && cooled: // new, or held back until now: the cooldown delays a mail, it never cancels it
 			a.kvSet("alert_active", "loud")
@@ -204,7 +207,7 @@ func (a *App) handleState(confirmed bool, t Test, reasons []string, base *Baseli
 		case active == "":
 			a.kvSet("alert_active", "silent")
 			a.addEvent("suppressed", "Anomaly again, email held back (cooldown)")
-		case active == "loud" && now.Sub(time.Unix(int64(a.kvFloat("alert_last_mail")), 0)) > a.cfg.Reminder:
+		case active == "loud" && over("alert_last_mail", a.cfg.Reminder):
 			a.kvSet("alert_last_mail", now.Unix())
 			a.queueMail(kindReminder, t, reasons, base, int64(a.kvFloat("alert_since")))
 		}

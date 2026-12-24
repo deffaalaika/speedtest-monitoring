@@ -185,6 +185,16 @@ func TestLastAlertInTheFutureDoesNotHoldBackAlerts(t *testing.T) {
 	if got := a.kvGet("alert_active", ""); got != "loud" {
 		t.Fatalf("state %q, want loud", got)
 	}
+
+	// The same for the reminders of an alert that is still going on.
+	a.db.Exec("DELETE FROM outbox")
+	a.kvSet("alert_last_mail", time.Now().Add(48*time.Hour).Unix())
+	a.handleState(true, Test{TS: time.Now().Unix(), OK: 0, Err: "no route"}, []string{"x"}, nil)
+	var n int
+	a.db.QueryRow("SELECT COUNT(*) FROM outbox").Scan(&n)
+	if n != 1 {
+		t.Fatalf("%d mails, want a reminder", n)
+	}
 }
 
 func TestMailsOfTheSameDayShareAThread(t *testing.T) {
