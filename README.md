@@ -111,7 +111,7 @@ Any SMTP server works. Set `SMTP_HOST` and `SMTP_PORT` (465 uses implicit TLS an
 make install        # builds, installs a LaunchAgent, starts it
 ```
 
-The agent starts at login and restarts if it crashes. Logs go to `data/app.log`. To stop it:
+It says "Installed" once the dashboard answers. If that does not happen within 15 seconds (the port is taken, for example), it fails and points to the log. The agent starts at login and restarts if it crashes. Logs go to `data/app.log`. To stop it:
 
 ```bash
 launchctl bootout gui/$(id -u)/local.speedtest-monitoring

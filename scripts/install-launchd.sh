@@ -38,5 +38,6 @@ chmod +x "$ROOT/scripts/maintenance.sh"
 sed -e "s#__WORKDIR__#$ROOT#g" "$ROOT/deploy/$MLABEL.plist.example" > "$MPLIST"
 reload_agent "$MLABEL" "$MPLIST"
 
+"$ROOT/scripts/wait-up.sh" "$ROOT/.env"
 echo "Installed. Dashboard: http://localhost:$(sh "$ROOT/scripts/port.sh" "$ROOT/.env")"
 echo "Logs: $ROOT/data/app.log"
