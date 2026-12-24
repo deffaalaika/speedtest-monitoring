@@ -111,7 +111,7 @@ func TestMaintGate(t *testing.T) {
 
 	// healthy test in grace closes the window, stretches its end, and is handled normally
 	good := Test{TS: now.Unix(), OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
-	if a.maintGate(&good, nil) || good.Flag != "" {
+	if a.maintGate(context.Background(), &good, nil) || good.Flag != "" {
 		t.Fatal("healthy test in grace must fall through unflagged")
 	}
 	m := a.listMaint(0)[0]
@@ -127,7 +127,7 @@ func TestMaintGate(t *testing.T) {
 	a.kvSet("alert_active", "loud")
 	a.kvSet("alert_since", now.Add(-3*time.Hour).Unix())
 	ok := Test{TS: now.Unix() + 1, OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
-	if !a.maintGate(&ok, nil) || ok.Flag != "maint" {
+	if !a.maintGate(context.Background(), &ok, nil) || ok.Flag != "maint" {
 		t.Fatal("test in active window must be flagged maint")
 	}
 	if a.kvGet("alert_active", "") != "" {

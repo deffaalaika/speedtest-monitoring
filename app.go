@@ -86,7 +86,7 @@ func (a *App) run(ctx context.Context) {
 	a.setNextRun(next)
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
-	for {
+	for ctx.Err() == nil {
 		if !time.Now().Before(next) {
 			next = time.Now().Add(a.cfg.Interval)
 			a.setNextRun(next)
@@ -96,7 +96,7 @@ func (a *App) run(ctx context.Context) {
 			}
 			a.prune()
 		}
-		a.flushOutbox(false)
+		a.flushOutbox(ctx, false)
 		select {
 		case <-ctx.Done():
 			return
@@ -127,7 +127,7 @@ func (a *App) cycle(ctx context.Context) {
 		a.throttles = 0
 	}
 	reasons := evaluate(t, base, a.cfg)
-	if a.maintGate(&t, reasons) {
+	if a.maintGate(ctx, &t, reasons) {
 		return
 	}
 	if len(reasons) > 0 {
@@ -140,7 +140,7 @@ func (a *App) cycle(ctx context.Context) {
 		a.log.Warn("test failed", "err", t.Err)
 	}
 	if len(reasons) == 0 {
-		a.handleState(false, t, nil, base)
+		a.handleState(ctx, false, t, nil, base)
 		return
 	}
 	a.log.Info("suspicious, retesting", "reasons", strings.Join(reasons, "; "), "in", a.cfg.RetestDelay)
@@ -164,7 +164,7 @@ func (a *App) cycle(ctx context.Context) {
 		return
 	}
 	reasons2 := evaluate(t2, base, a.cfg)
-	if a.maintGate(&t2, reasons2) { // maintenance began while waiting for the confirmation
+	if a.maintGate(ctx, &t2, reasons2) { // maintenance began while waiting for the confirmation
 		t.Flag = "maint"
 		a.saveTest(t)
 		return
@@ -181,12 +181,12 @@ func (a *App) cycle(ctx context.Context) {
 	} else {
 		a.addEvent("blip", "Brief dip, retest normal: "+strings.Join(reasons, "; "))
 	}
-	a.handleState(confirmed, t2, reasons2, base)
+	a.handleState(ctx, confirmed, t2, reasons2, base)
 }
 
 // handleState drives the alert state machine: ""(ok) -> "loud" (alerted) / "silent"
 // (inside the cooldown, no mail yet; "loud" if it outlasts the cooldown) -> back to "" with a recovery mail when it was loud.
-func (a *App) handleState(confirmed bool, t Test, reasons []string, base *Baseline) {
+func (a *App) handleState(ctx context.Context, confirmed bool, t Test, reasons []string, base *Baseline) {
 	now := time.Now()
 	active := a.kvGet("alert_active", "")
 	if confirmed {
@@ -203,13 +203,13 @@ func (a *App) handleState(confirmed bool, t Test, reasons []string, base *Baseli
 			a.kvSet("alert_active", "loud")
 			a.kvSet("last_alert_ts", now.Unix())
 			a.kvSet("alert_last_mail", now.Unix())
-			a.queueMail(kindAlert, t, reasons, base, 0)
+			a.queueMail(ctx, kindAlert, t, reasons, base, 0)
 		case active == "":
 			a.kvSet("alert_active", "silent")
 			a.addEvent("suppressed", "Anomaly again, email held back (cooldown)")
 		case active == "loud" && over("alert_last_mail", a.cfg.Reminder):
 			a.kvSet("alert_last_mail", now.Unix())
-			a.queueMail(kindReminder, t, reasons, base, int64(a.kvFloat("alert_since")))
+			a.queueMail(ctx, kindReminder, t, reasons, base, int64(a.kvFloat("alert_since")))
 		}
 		return
 	}
@@ -217,7 +217,7 @@ func (a *App) handleState(confirmed bool, t Test, reasons []string, base *Baseli
 		since := int64(a.kvFloat("alert_since"))
 		a.kvSet("alert_active", "")
 		if active == "loud" {
-			a.queueMail(kindRecovery, t, nil, base, since)
+			a.queueMail(ctx, kindRecovery, t, nil, base, since)
 		} else {
 			a.addEvent("recovery", "Back to normal (no email sent)")
 		}

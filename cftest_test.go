@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -120,5 +122,21 @@ func TestRefusedRetestKeepsTheSchedule(t *testing.T) {
 	}
 	if got := a.kvGet("alert_active", ""); got != "" || len(a.recentTests(5)) != 1 {
 		t.Errorf("alert %q, %d tests stored, want no alert and only the first test", got, len(a.recentTests(5)))
+	}
+}
+
+// Stopping also ends a speed test whose program left a child behind that keeps the output open.
+func TestStoppingEndsTheSpeedTest(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.Bin = filepath.Join(t.TempDir(), "slow.sh")
+	if err := os.WriteFile(a.cfg.Bin, []byte("#!/bin/sh\nsleep 6\necho done\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	a.runTest(ctx)
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("took %v to stop", d)
 	}
 }

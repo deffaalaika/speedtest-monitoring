@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -205,6 +206,8 @@ func permanent(err error) bool {
 	return errors.As(err, &said) && said.Code >= 500
 }
 
+var smtpsPort = 465 // TLS from the first byte; other ports start plain and switch with STARTTLS. A var for the tests
+
 var smtpRoots *x509.CertPool // nil = the system's; tests trust their own server
 
 func newMsgID() string {
@@ -236,7 +239,7 @@ func (a *App) threadFor(kind mailKind, defSubject string) (subject, msgID, root 
 
 // sendMail delivers one multipart/alternative message over SMTP (implicit TLS on 465, STARTTLS otherwise).
 // root is the Message-ID of the first mail of the conversation ("" or equal to msgID for the first mail).
-func (a *App) sendMail(subject, text, body, msgID, root string) error {
+func (a *App) sendMail(ctx context.Context, subject, text, body, msgID, root string) error {
 	c := a.cfg
 	if c.SMTPUser == "" || c.SMTPPass == "" {
 		return errors.New("SMTP_USER / SMTP_PASS not set in .env")
@@ -279,15 +282,14 @@ func (a *App) sendMail(subject, text, body, msgID, root string) error {
 	addr := net.JoinHostPort(c.SMTPHost, strconv.Itoa(c.SMTPPort))
 	d := &net.Dialer{Timeout: 30 * time.Second}
 	tlsCfg := &tls.Config{ServerName: c.SMTPHost, RootCAs: smtpRoots}
-	var conn net.Conn
-	var err error
-	if c.SMTPPort == 465 {
-		conn, err = tls.DialWithDialer(d, "tcp", addr, tlsCfg)
-	} else {
-		conn, err = d.Dial("tcp", addr)
-	}
+	raw, err := d.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return err
+	}
+	defer context.AfterFunc(ctx, func() { raw.Close() })() // stopping the monitor ends the conversation at once
+	conn := raw
+	if c.SMTPPort == smtpsPort {
+		conn = tls.Client(raw, tlsCfg) // the handshake happens at the first read, within the deadline
 	}
 	conn.SetDeadline(time.Now().Add(smtpTimeout))
 	client, err := smtp.NewClient(conn, c.SMTPHost) // closes conn when it fails
@@ -295,7 +297,7 @@ func (a *App) sendMail(subject, text, body, msgID, root string) error {
 		return err
 	}
 	defer client.Close()
-	if c.SMTPPort != 465 {
+	if c.SMTPPort != smtpsPort {
 		if err := client.StartTLS(tlsCfg); err != nil {
 			return err
 		}
@@ -330,9 +332,9 @@ func (a *App) sendMail(subject, text, body, msgID, root string) error {
 }
 
 // queueMail stores the mail in the outbox first so it survives an offline moment, then tries to send.
-func (a *App) queueMail(kind mailKind, t Test, reasons []string, base *Baseline, since int64) {
+func (a *App) queueMail(ctx context.Context, kind mailKind, t Test, reasons []string, base *Baseline, since int64) {
 	if kind == kindReminder {
-		if !a.flushOutbox(true) {
+		if !a.flushOutbox(ctx, true) {
 			return // an earlier mail about this has not even left yet; a pile of reminders behind it helps nobody
 		}
 	}
@@ -345,7 +347,7 @@ func (a *App) queueMail(kind mailKind, t Test, reasons []string, base *Baseline,
 		return
 	}
 	id, _ := res.LastInsertId()
-	a.flushOutbox(true)
+	a.flushOutbox(ctx, true)
 	label := strings.ToUpper(string(kind[:1])) + string(kind[1:])
 	outcome := " email sent"
 	if a.outboxHas(id) && !a.delivered[id] {
@@ -372,12 +374,14 @@ const (
 
 // flushOutbox retries queued mail; unless forced it waits mailRetry, or mailRefused, after the last try.
 // A mail that was itself refused or left unanswered is on hold for mailRefused, forced or not.
-// It returns false when mail cannot leave now: it is too early to try, or the connection or the login failed.
-func (a *App) flushOutbox(force bool) bool {
-	if !force && time.Now().Before(a.nextFlush) {
+// It returns false when mail cannot leave now: it is too early to try, the connection or the login failed,
+// or the monitor is stopping.
+func (a *App) flushOutbox(ctx context.Context, force bool) bool {
+	if ctx.Err() != nil || !force && time.Now().Before(a.nextFlush) {
 		return false
 	}
-	a.nextFlush = time.Now().Add(mailRetry)
+	pause := mailRetry
+	defer func() { a.nextFlush = time.Now().Add(pause) }() // counted from the end: a try can take minutes
 	rows, err := a.db.Query("SELECT id,subject,text,html,COALESCE(msg_id,''),COALESCE(thread_id,'') FROM outbox ORDER BY id")
 	if err != nil {
 		return false
@@ -402,20 +406,23 @@ func (a *App) flushOutbox(force bool) bool {
 		if time.Now().Before(a.hold[it.id]) {
 			continue
 		}
-		if err := a.sendMail(it.subject, it.text, it.htm, it.msg, it.root); err != nil {
+		if err := a.sendMail(ctx, it.subject, it.text, it.htm, it.msg, it.root); err != nil {
+			if ctx.Err() != nil {
+				return false
+			}
 			a.log.Warn("sending mail failed, will retry", "err", err)
-			later, refused := time.Now().Add(mailRefused), errors.Is(err, errMailRefused)
+			refused := errors.Is(err, errMailRefused)
 			if refused || errors.Is(err, errNoAnswer) {
 				if a.hold == nil {
 					a.hold = map[int64]time.Time{}
 				}
-				a.hold[it.id] = later
+				a.hold[it.id] = time.Now().Add(mailRefused)
 			}
 			if refused {
 				continue
 			}
 			if permanent(err) || errors.Is(err, errNoAnswer) { // no use, or too slow, for the others as well
-				a.nextFlush = later
+				pause = mailRefused
 			}
 			return false
 		}

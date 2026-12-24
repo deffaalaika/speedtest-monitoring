@@ -252,6 +252,7 @@ func (a *App) guard(next http.Handler) http.Handler {
 	})
 }
 
+// serve answers requests until ctx is cancelled, and returns once the open ones are finished (3 seconds at most).
 func (a *App) serve(ctx context.Context) error {
 	srv := &http.Server{
 		Addr:              net.JoinHostPort(a.cfg.Bind, strconv.Itoa(a.cfg.Port)),
@@ -261,7 +262,9 @@ func (a *App) serve(ctx context.Context) error {
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	down := make(chan struct{})
 	go func() {
+		defer close(down)
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -270,5 +273,6 @@ func (a *App) serve(ctx context.Context) error {
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		return err
 	}
+	<-down // ListenAndServe returns as soon as the shutdown begins
 	return nil
 }

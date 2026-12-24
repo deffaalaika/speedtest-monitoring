@@ -60,6 +60,7 @@ func (a *App) runTest(ctx context.Context) Test {
 	cmd := exec.CommandContext(cctx, a.cfg.Bin, "--accept-license", "--accept-gdpr", "-f", "json")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.WaitDelay = time.Second // after a kill, do not wait for a child that still holds the output open
 	runErr := cmd.Run()
 
 	if errors.Is(cctx.Err(), context.DeadlineExceeded) {

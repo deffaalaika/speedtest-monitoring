@@ -64,12 +64,12 @@ func TestAlertStateMachine(t *testing.T) {
 	bad := Test{TS: time.Now().Unix(), OK: 1, Down: f(40), Up: f(280), Ping: f(5)}
 	good := Test{TS: time.Now().Unix() + 60, OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
 
-	a.handleState(true, bad, []string{"x"}, nil)
+	a.handleState(context.Background(), true, bad, []string{"x"}, nil)
 	if got := a.kvGet("alert_active", ""); got != "loud" {
 		t.Fatalf("state after first confirmed anomaly = %q, want loud", got)
 	}
-	a.handleState(true, bad, []string{"x"}, nil) // still bad: no second mail before the reminder interval
-	a.handleState(false, good, nil, nil)
+	a.handleState(context.Background(), true, bad, []string{"x"}, nil) // still bad: no second mail before the reminder interval
+	a.handleState(context.Background(), false, good, nil, nil)
 	if got := a.kvGet("alert_active", ""); got != "" {
 		t.Fatalf("state after recovery = %q, want empty", got)
 	}
@@ -80,7 +80,7 @@ func TestAlertStateMachine(t *testing.T) {
 	}
 
 	// A new anomaly inside the cooldown must not send a loud alert.
-	a.handleState(true, bad, []string{"x"}, nil)
+	a.handleState(context.Background(), true, bad, []string{"x"}, nil)
 	if got := a.kvGet("alert_active", ""); got != "silent" {
 		t.Fatalf("state inside cooldown = %q, want silent", got)
 	}
@@ -99,28 +99,28 @@ func TestHeldBackAnomalyIsMailedAfterTheCooldown(t *testing.T) {
 	}
 	bad := Test{TS: time.Now().Unix(), OK: 0, Err: "no route"}
 	good := Test{TS: time.Now().Unix(), OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
-	a.handleState(true, bad, []string{"x"}, nil) // first outage: mailed
+	a.handleState(context.Background(), true, bad, []string{"x"}, nil) // first outage: mailed
 	wait(20 * time.Minute)
-	a.handleState(false, good, nil, nil) // back: recovery mail
+	a.handleState(context.Background(), false, good, nil, nil) // back: recovery mail
 	wait(20 * time.Minute)
-	a.handleState(true, bad, []string{"x"}, nil) // down again after 40 min: held back
+	a.handleState(context.Background(), true, bad, []string{"x"}, nil) // down again after 40 min: held back
 	if got := a.kvGet("alert_active", ""); got != "silent" || mails() != 2 {
 		t.Fatalf("inside the cooldown: state %q, %d mails, want silent and 2", got, mails())
 	}
 	wait(30 * time.Minute)
-	a.handleState(true, bad, []string{"x"}, nil) // still down after 70 min
+	a.handleState(context.Background(), true, bad, []string{"x"}, nil) // still down after 70 min
 	if got := a.kvGet("alert_active", ""); got != "loud" || mails() != 3 {
 		t.Fatalf("after the cooldown: state %q, %d mails, want loud and 3", got, mails())
 	}
 	wait(30 * time.Minute)
-	a.handleState(true, bad, []string{"x"}, nil) // no second alert
+	a.handleState(context.Background(), true, bad, []string{"x"}, nil) // no second alert
 	if mails() != 3 {
 		t.Fatalf("%d mails half an hour later, want 3", mails())
 	}
 	a.db.Exec("DELETE FROM outbox") // all delivered
 	wait(6 * time.Hour)
-	a.handleState(true, bad, []string{"x"}, nil) // reminder
-	a.handleState(false, good, nil, nil)         // recovery
+	a.handleState(context.Background(), true, bad, []string{"x"}, nil) // reminder
+	a.handleState(context.Background(), false, good, nil, nil)         // recovery
 	if mails() != 2 {
 		t.Fatalf("%d mails, want a reminder and a recovery", mails())
 	}
@@ -164,11 +164,11 @@ func TestShortOutagesInsideTheCooldownAreNotMailed(t *testing.T) {
 	bad := Test{TS: time.Now().Unix(), OK: 0, Err: "no route"}
 	good := Test{TS: time.Now().Unix(), OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
 	for range 3 {
-		a.handleState(true, bad, []string{"x"}, nil)
-		a.handleState(false, good, nil, nil)
+		a.handleState(context.Background(), true, bad, []string{"x"}, nil)
+		a.handleState(context.Background(), false, good, nil, nil)
 	}
 	a.kvSet("last_alert_ts", time.Now().Add(-2*time.Hour).Unix())
-	a.handleState(false, good, nil, nil) // the cooldown is over and the line is fine
+	a.handleState(context.Background(), false, good, nil, nil) // the cooldown is over and the line is fine
 	var n int
 	a.db.QueryRow("SELECT COUNT(*) FROM outbox").Scan(&n)
 	if n != 0 {
@@ -181,7 +181,7 @@ func TestLastAlertInTheFutureDoesNotHoldBackAlerts(t *testing.T) {
 	a := newTestApp(t)
 	a.cfg.SMTPUser = ""
 	a.kvSet("last_alert_ts", time.Now().Add(48*time.Hour).Unix())
-	a.handleState(true, Test{TS: time.Now().Unix(), OK: 0, Err: "no route"}, []string{"x"}, nil)
+	a.handleState(context.Background(), true, Test{TS: time.Now().Unix(), OK: 0, Err: "no route"}, []string{"x"}, nil)
 	if got := a.kvGet("alert_active", ""); got != "loud" {
 		t.Fatalf("state %q, want loud", got)
 	}
@@ -189,7 +189,7 @@ func TestLastAlertInTheFutureDoesNotHoldBackAlerts(t *testing.T) {
 	// The same for the reminders of an alert that is still going on.
 	a.db.Exec("DELETE FROM outbox")
 	a.kvSet("alert_last_mail", time.Now().Add(48*time.Hour).Unix())
-	a.handleState(true, Test{TS: time.Now().Unix(), OK: 0, Err: "no route"}, []string{"x"}, nil)
+	a.handleState(context.Background(), true, Test{TS: time.Now().Unix(), OK: 0, Err: "no route"}, []string{"x"}, nil)
 	var n int
 	a.db.QueryRow("SELECT COUNT(*) FROM outbox").Scan(&n)
 	if n != 1 {
@@ -202,11 +202,11 @@ func TestMailsOfTheSameDayShareAThread(t *testing.T) {
 	a.cfg.SMTPUser = "" // keep mails queued
 	bad := Test{TS: time.Now().Unix(), OK: 1, Down: f(40), Up: f(280), Ping: f(5)}
 	good := Test{TS: time.Now().Unix() + 60, OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
-	a.handleState(true, bad, []string{"x"}, nil)
-	a.handleState(false, good, nil, nil)
+	a.handleState(context.Background(), true, bad, []string{"x"}, nil)
+	a.handleState(context.Background(), false, good, nil, nil)
 	// a second incident later the same day: cooldown would hold the mail back, so lift it
 	a.kvSet("last_alert_ts", int64(0))
-	a.handleState(true, bad, []string{"x"}, nil)
+	a.handleState(context.Background(), true, bad, []string{"x"}, nil)
 
 	rows, err := a.db.Query("SELECT subject, msg_id, thread_id FROM outbox ORDER BY id")
 	if err != nil {
@@ -238,7 +238,7 @@ func TestMailsOfTheSameDayShareAThread(t *testing.T) {
 	a.kvSet("mail_day", "2000-01-01")
 	a.kvSet("last_alert_ts", int64(0))
 	a.kvSet("alert_active", "")
-	a.handleState(true, bad, []string{"x"}, nil)
+	a.handleState(context.Background(), true, bad, []string{"x"}, nil)
 	var newRoot, newID string
 	a.db.QueryRow("SELECT msg_id, thread_id FROM outbox ORDER BY id DESC LIMIT 1").Scan(&newID, &newRoot)
 	if newRoot == ids[0] || newRoot != newID {
