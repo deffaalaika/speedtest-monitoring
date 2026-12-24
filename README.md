@@ -49,7 +49,7 @@ A result is suspicious when any of these is true:
 
 Because the baseline is *your own recent median*, the thresholds follow your line instead of a number you have to tune. Anomalous results are excluded from the baseline, so a long outage does not become the new normal.
 
-Alert emails are rate-limited. There is at least 60 minutes between alerts and a reminder every 6 hours if the problem continues. If the internet itself is down, the email waits in a local outbox and is sent when the connection returns.
+Alert emails are rate-limited. There is at least 60 minutes between alerts and a reminder every 6 hours if the problem continues (none while an earlier email is still waiting to leave). A problem that starts inside those 60 minutes is not forgotten: if it is still there once they are over, the next test sends the alert. If the internet itself is down, the email waits in a local outbox and is sent when the connection returns. An email that cannot leave for 7 days is dropped, with an `undelivered` event in the log. If the mail server refuses (a wrong password, for example) or takes an email without confirming it, the next try is an hour later.
 
 All alert, reminder and recovery emails sent on the same day share one subject (`[Speedtest] Internet alerts · Mon 30 Nov`) and are linked with `In-Reply-To` / `References` headers, so Gmail and other clients show them as **one conversation per day** instead of a pile of separate messages. A new day starts a new thread.
 
@@ -168,7 +168,7 @@ Open `http://my-machine` on any device signed in to your tailnet. Traffic is enc
 
 ## Configuration
 
-Everything is an environment variable or a line in `.env`. Real environment variables win over `.env`.
+Everything is an environment variable or a line in `.env`. Real environment variables win over `.env`. In `.env`, a `#` after a space starts a comment; put a value that contains one in quotes. A setting that should be a number but is not keeps its default, and the log says so.
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
@@ -203,6 +203,7 @@ How the monitor copes:
 - Scheduled tests use Ookla. Confirmation retests use a built-in Cloudflare test (`speedtest-monitoring once-cf`), so they never spend Ookla's budget. These rows show `Cloudflare CGK` as server and are left out of the baseline.
 - If Ookla refuses a scheduled test, that round uses Cloudflare and Ookla rests for at least 90 minutes (2 h max).
 - If both refuse, the round is skipped with a `throttled` event. A refusal is never reported as an outage.
+- If Cloudflare refuses a confirmation retest (429, or any other error page), the result stays unconfirmed: an `unconfirmed` event, no email, and the next test runs at its usual time.
 
 ## Commands
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -86,7 +87,7 @@ func (a *App) closeMaint(id, ts int64) {
 // (no retest, no alert, no baseline) and returns true; the caller stops. A healthy test in the grace
 // period closes the window and returns false so normal handling resumes. A healthy test inside the
 // window still clears an alert that was raised before it started.
-func (a *App) maintGate(t *Test, reasons []string) bool {
+func (a *App) maintGate(ctx context.Context, t *Test, reasons []string) bool {
 	m, phase := a.maintAt(t.TS)
 	if m == nil {
 		return false
@@ -100,7 +101,7 @@ func (a *App) maintGate(t *Test, reasons []string) bool {
 	a.saveTest(*t)
 	a.log.Info("test during maintenance", "phase", phase, "ok", t.OK)
 	if len(reasons) == 0 && a.kvGet("alert_active", "") != "" {
-		a.handleState(false, *t, nil, a.baseline())
+		a.handleState(ctx, false, *t, nil, a.baseline())
 	}
 	return true
 }

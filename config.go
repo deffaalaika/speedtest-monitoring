@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
@@ -45,6 +46,24 @@ const (
 	baselineMin = 6  // minimum healthy tests before ratio rules kick in
 )
 
+// envValue cleans the right-hand side of a .env line: surrounding quotes go, and so does a comment
+// after the value ("30   # minutes"). A # without a space before it belongs to the value, and so does a
+// quote in the middle of a quoted one ('it's').
+func envValue(s string) string {
+	t := strings.TrimSpace(s)
+	if t != "" && (t[0] == '"' || t[0] == '\'') {
+		for i := 1; i < len(t); i++ {
+			if rest := t[i+1:]; t[i] == t[0] && (rest == "" || strings.HasPrefix(strings.TrimSpace(rest), "#") && strings.ContainsAny(rest[:1], " \t")) {
+				return t[1:i]
+			}
+		}
+	}
+	for _, c := range []string{" #", "\t#"} {
+		s, _, _ = strings.Cut(s, c)
+	}
+	return strings.Trim(strings.TrimSpace(s), `"'`)
+}
+
 func loadDotEnv(path string) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -62,7 +81,7 @@ func loadDotEnv(path string) {
 			continue
 		}
 		k = strings.TrimSpace(k)
-		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		v = envValue(v)
 		if _, set := os.LookupEnv(k); !set { // real environment wins over .env
 			os.Setenv(k, v)
 		}
@@ -77,10 +96,16 @@ func envStr(k, d string) string {
 }
 
 func envFloat(k string, d float64) float64 {
-	if v, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv(k)), 64); err == nil {
-		return v
+	s := strings.TrimSpace(os.Getenv(k))
+	if s == "" {
+		return d
 	}
-	return d
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%s=%q is not a number, using %v\n", k, s, d)
+		return d
+	}
+	return v
 }
 
 func envInt(k string, d int) int { return int(envFloat(k, float64(d))) }

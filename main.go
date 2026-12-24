@@ -41,7 +41,7 @@ func main() {
 		case "maint": // manage planned maintenance windows
 			os.Exit(a.maintCLI(os.Args[2:]))
 		case "test-mail", "--test-mail": // send a sample alert to check SMTP settings
-			a.testMail()
+			a.testMail(ctx)
 		default:
 			fmt.Fprintln(os.Stderr, "usage: speedtest-monitoring [once | maint | test-mail | version]")
 			os.Exit(2)
@@ -51,18 +51,21 @@ func main() {
 
 	log.Info("starting", "version", version, "dashboard", fmt.Sprintf("http://localhost:%d", cfg.Port),
 		"interval", cfg.Interval, "store", cfg.Store, "speedtest", cfg.Bin)
+	served := make(chan struct{})
 	go func() {
+		defer close(served)
 		if err := a.serve(ctx); err != nil {
 			log.Error("http server", "err", err)
 			stop()
 		}
 	}()
 	a.run(ctx)
+	<-served // before the database is closed
 }
 
 // testMail sends a sample incident (an alert followed by its recovery) so you can check both
 // SMTP settings and how your mail client groups the two into one conversation.
-func (a *App) testMail() {
+func (a *App) testMail(ctx context.Context) {
 	d, u, p := 121.0, 88.0, 24.0
 	bad := Test{TS: time.Now().Unix(), OK: 1, Down: &d, Up: &u, Ping: &p, Server: "example", ISP: "example"}
 	d2, u2, p2 := 262.0, 281.0, 5.0
@@ -83,7 +86,7 @@ func (a *App) testMail() {
 		{kindRecovery, good, nil, newMsgID()},
 	} {
 		_, text, body := a.buildMail(m.kind, m.t, m.reasons, base, bad.TS)
-		if err := a.sendMail(subject, text, body, m.id, root); err != nil {
+		if err := a.sendMail(ctx, subject, text, body, m.id, root); err != nil {
 			fmt.Fprintln(os.Stderr, "send failed:", err)
 			os.Exit(1)
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -20,6 +21,10 @@ import (
 // one TCP stream), a warm-up window that is thrown away, then the mean rate over
 // the remaining window. Bytes are counted on the wire side of each stream.
 var cfHost = "https://speed.cloudflare.com" // a var so tests can point it elsewhere
+
+// cfTimeout bounds a whole Cloudflare test. The scheduler waits for it, so a peer that accepts the
+// connection and then stays silent must not stop the monitor. A healthy test takes about 20 seconds.
+var cfTimeout = 90 * time.Second
 
 const (
 	cfStreams  = 6
@@ -101,12 +106,29 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 	defer a.setRunning(false)
 	cl := cfClient()
 	defer cl.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(ctx, cfTimeout)
+	defer cancel()
 
-	fail := func(err error) Test { t.Err = tail("cloudflare: "+err.Error(), 200); return t }
+	fail := func(err error) Test {
+		t.Err = tail("cloudflare: "+err.Error(), 200)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t.Err = fmt.Sprintf("cloudflare: timeout (>%.0fs)", cfTimeout.Seconds())
+		}
+		return t
+	}
+	get := func(path string) (*http.Response, error) { // like cl.Get, but ends with ctx
+		req, err := http.NewRequestWithContext(ctx, "GET", cfHost+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		return cl.Do(req)
+	}
+
+	refuse := func(code int) Test { t.Err = fmt.Sprintf("%s (HTTP %d)", errRefused, code); return t }
 
 	// Location (data center) and ping.
 	colo, ip := "", ""
-	if resp, err := cl.Get(cfHost + "/cdn-cgi/trace"); err == nil {
+	if resp, err := get("/cdn-cgi/trace"); err == nil {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
 		for _, l := range strings.Split(string(b), "\n") {
@@ -123,12 +145,15 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 	var rtts []float64
 	for i := 0; i < cfPings+2; i++ {
 		s := time.Now()
-		resp, err := cl.Get(fmt.Sprintf("%s/__down?bytes=0&r=%d", cfHost, i))
+		resp, err := get(fmt.Sprintf("/__down?bytes=0&r=%d", i))
 		if err != nil {
 			return fail(err)
 		}
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return refuse(resp.StatusCode)
+		}
 		if i >= 2 { // first two include DNS, TCP and TLS setup
 			ms := float64(time.Since(s).Microseconds())/1000 - serverTimingMs(resp.Header.Get("Server-Timing"))
 			rtts = append(rtts, max(ms, 0.1))
@@ -146,7 +171,7 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 	jit := diffs[len(diffs)/2]
 
 	var dc, uc counter
-	var limited atomic.Bool
+	var refused atomic.Int32 // the HTTP status when it is not 200
 	down := rate(ctx, &dc, func(c context.Context) {
 		for c.Err() == nil {
 			req, _ := http.NewRequestWithContext(c, "GET", fmt.Sprintf("%s/__down?bytes=%d", cfHost, cfChunk), nil)
@@ -154,8 +179,8 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 			if err != nil {
 				return
 			}
-			if resp.StatusCode == http.StatusTooManyRequests {
-				limited.Store(true)
+			if resp.StatusCode != http.StatusOK {
+				refused.Store(int32(resp.StatusCode))
 				resp.Body.Close()
 				return
 			}
@@ -173,9 +198,8 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 	if ctx.Err() != nil {
 		return fail(ctx.Err())
 	}
-	if limited.Load() {
-		t.Err = errThrottled
-		return t
+	if code := refused.Load(); code != 0 {
+		return refuse(int(code))
 	}
 	up := rate(ctx, &uc, func(c context.Context) {
 		for c.Err() == nil {
@@ -186,19 +210,18 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 			if err != nil {
 				return
 			}
-			if resp.StatusCode == http.StatusTooManyRequests {
-				limited.Store(true)
+			if resp.StatusCode != http.StatusOK {
+				refused.Store(int32(resp.StatusCode))
 			}
 			io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
-			if limited.Load() {
+			if refused.Load() != 0 {
 				return
 			}
 		}
 	})
-	if limited.Load() {
-		t.Err = errThrottled
-		return t
+	if code := refused.Load(); code != 0 {
+		return refuse(int(code))
 	}
 	if down <= 0 || up <= 0 {
 		return fail(fmt.Errorf("no throughput measured (down %.1f, up %.1f)", down, up))
