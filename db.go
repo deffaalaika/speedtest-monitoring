@@ -60,7 +60,8 @@ func openDB(dir string) (*sql.DB, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	dsn := "file:" + filepath.Join(dir, "speedtest.db") + "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	// auto_vacuum only takes effect before the first table exists, so it comes first. shrink switches older files over.
+	dsn := "file:" + filepath.Join(dir, "speedtest.db") + "?_pragma=auto_vacuum(2)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
@@ -165,9 +166,11 @@ const outboxKeep = 7 * 24 * time.Hour
 
 func (a *App) prune() {
 	cut := time.Now().Add(-a.cfg.Store).Unix()
-	a.db.Exec("DELETE FROM tests WHERE ts<?", cut)
-	a.db.Exec("DELETE FROM events WHERE ts<?", cut)
-	a.db.Exec("DELETE FROM maintenance WHERE end<?", cut)
+	for _, q := range []string{"DELETE FROM tests WHERE ts<?", "DELETE FROM events WHERE ts<?", "DELETE FROM maintenance WHERE end<?"} {
+		if _, err := a.db.Exec(q, cut); err != nil {
+			a.log.Error("prune", "err", err)
+		}
+	}
 	for id := range a.delivered { // these did arrive, so they do not count below
 		a.unqueue(id)
 	}
@@ -175,7 +178,29 @@ func (a *App) prune() {
 		if n, _ := res.RowsAffected(); n > 0 {
 			a.addEvent("undelivered", fmt.Sprintf("%d email(s) could not be sent for 7 days and were dropped", n))
 		}
+	} else {
+		a.log.Error("prune", "err", err)
 	}
+	if err := a.shrink(); err != nil {
+		a.log.Error("shrink database", "err", err)
+	}
+}
+
+// shrink gives the space of deleted rows back to the disk. A database made before auto-vacuum was on is
+// switched over once, which takes a VACUUM: it rewrites the file (about 160 KB a month of history) and
+// changes no rows. That happens here and not in openDB, so it never delays a start or runs from the
+// maint command, and one that fails, for example on a lock, is tried again after the next test.
+func (a *App) shrink() error {
+	var mode int
+	if err := a.db.QueryRow("PRAGMA auto_vacuum").Scan(&mode); err != nil {
+		return err
+	}
+	q := "PRAGMA incremental_vacuum"
+	if mode != 2 {
+		q = "PRAGMA auto_vacuum=INCREMENTAL; VACUUM" // one Exec: both have to run on the same connection
+	}
+	_, err := a.db.Exec(q)
+	return err
 }
 
 func median(v []float64) float64 {

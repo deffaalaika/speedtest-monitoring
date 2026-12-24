@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -21,7 +22,7 @@ type Maint struct {
 	Note   string `json:"note"`
 	Closed bool   `json:"closed"` // ended early: a healthy test showed up in the grace period
 	Label  string `json:"label"`  // window in this machine's local time, e.g. "Thu 17 Dec 01:00\u201305:00 WIB"
-	EndHM  string `json:"end_hm"` // end time only, local
+	EndHM  string `json:"end_hm"` // end time, local, with its date when that is a day or more away
 }
 
 // maintPhase is "active" between Start and End, "grace" for maintGrace after End, else "".
@@ -61,26 +62,32 @@ func (a *App) listMaint(since int64) []Maint {
 		var c int
 		if rows.Scan(&m.ID, &m.Start, &m.End, &m.Note, &c) == nil {
 			m.Closed = c == 1
-			m.Label, m.EndHM = fmtWindow(m), time.Unix(m.End, 0).Format("15:04")
+			m.Label, m.EndHM = fmtWindow(m), fmtEnd(m.End, time.Now())
 			out = append(out, m)
 		}
 	}
 	return out
 }
 
-// maintAt returns the window (and its phase) that covers ts, or nil.
+// maintAt returns the window (and its phase) that covers ts, or nil. Windows may touch or overlap, for
+// example when the ISP extends one: the one that ends last counts, so a running window always wins over
+// one in its grace period.
 func (a *App) maintAt(ts int64) (*Maint, string) {
+	var last *Maint
 	for _, m := range a.listMaint(ts - 86400) {
-		if p := maintPhase(m, ts); p != "" {
-			return &m, p
+		if maintPhase(m, ts) != "" && (last == nil || m.End > last.End) {
+			last = &m
 		}
 	}
-	return nil, ""
+	if last == nil {
+		return nil, ""
+	}
+	return last, maintPhase(*last, ts)
 }
 
-// closeMaint ends a window early at ts (the healthy test that proved the line is back).
-func (a *App) closeMaint(id, ts int64) {
-	a.db.Exec("UPDATE maintenance SET closed=1, end=MAX(end,?) WHERE id=?", ts, id)
+// closeMaint ends every window in its grace period early at ts (the healthy test that proved the line is back).
+func (a *App) closeMaint(ts int64) {
+	a.db.Exec("UPDATE maintenance SET closed=1, end=? WHERE closed=0 AND end<=? AND end+?>?", ts, ts, int64(maintGrace.Seconds()), ts)
 }
 
 // maintGate decides whether test t belongs to a maintenance window. If so it flags and stores it
@@ -93,7 +100,7 @@ func (a *App) maintGate(ctx context.Context, t *Test, reasons []string) bool {
 		return false
 	}
 	if phase == "grace" && len(reasons) == 0 {
-		a.closeMaint(m.ID, t.TS)
+		a.closeMaint(t.TS)
 		a.addEvent("maintenance", "Maintenance over, connection healthy")
 		return false
 	}
@@ -118,14 +125,13 @@ func (a *App) delMaint(id int64) bool {
 // maintNotice is the one-line heads-up for the hub and the page: the running window, or the next
 // one starting within two days. Empty when there is nothing to say.
 func (a *App) maintNotice(now time.Time) string {
-	for _, m := range a.listMaint(now.Unix() - 86400) {
-		end := time.Unix(m.End, 0)
-		switch maintPhase(m, now.Unix()) {
-		case "active":
-			return "Maintenance until " + end.Format("15:04")
-		case "grace":
-			return "Maintenance over, still watching"
-		}
+	switch m, phase := a.maintAt(now.Unix()); phase {
+	case "active":
+		return "Maintenance until " + fmtEnd(m.End, now)
+	case "grace":
+		return "Maintenance over, still watching"
+	}
+	for _, m := range a.listMaint(now.Unix()) {
 		if !m.Closed && m.Start > now.Unix() && m.Start-now.Unix() < 48*3600 {
 			return "Maintenance " + fmtWindow(m)
 		}
@@ -133,15 +139,38 @@ func (a *App) maintNotice(now time.Time) string {
 	return ""
 }
 
+// fmtEnd is an end time as seen from another moment: within a day the clock time is enough (23:00–05:00
+// ends the next morning), and anything further away needs its date.
+func fmtEnd(end int64, from time.Time) string {
+	e := time.Unix(end, 0)
+	if e.Sub(from) >= 24*time.Hour {
+		return e.Format("Mon 2 Jan 15:04")
+	}
+	return e.Format("15:04")
+}
+
 func fmtWindow(m Maint) string {
-	s, e := time.Unix(m.Start, 0), time.Unix(m.End, 0)
-	return s.Format("Mon 2 Jan 15:04") + "–" + e.Format("15:04 MST")
+	s := time.Unix(m.Start, 0)
+	return s.Format("Mon 2 Jan 15:04") + "–" + fmtEnd(m.End, s) + time.Unix(m.End, 0).Format(" MST")
 }
 
 const maintUsage = `usage: speedtest-monitoring maint list
        speedtest-monitoring maint add "2026-12-17 01:00" "2026-12-17 05:00" [note...]
        speedtest-monitoring maint rm <id>
 times are local time of this machine`
+
+// needDB refuses to work on a database that is not there. .env and DATA_DIR are relative to the current
+// folder, so from another folder openDB would make a new, empty one that the running monitor never reads.
+func needDB(dir string) error {
+	p, err := filepath.Abs(filepath.Join(dir, "speedtest.db"))
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(p); err != nil {
+		return fmt.Errorf("no monitor database: %w\nrun this from the folder the monitor runs in (after its first start), or set DATA_DIR", err)
+	}
+	return nil
+}
 
 func (a *App) maintCLI(args []string) int {
 	switch {

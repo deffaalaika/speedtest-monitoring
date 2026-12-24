@@ -19,6 +19,12 @@ var version = "dev"
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	cfg := loadConfig()
+	if len(os.Args) > 1 && os.Args[1] == "maint" {
+		if err := needDB(cfg.DataDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
 	db, err := openDB(cfg.DataDir)
 	if err != nil {
 		log.Error("open database", "err", err)
