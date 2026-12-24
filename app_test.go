@@ -86,6 +86,96 @@ func TestAlertStateMachine(t *testing.T) {
 	}
 }
 
+// An anomaly that starts inside the cooldown and outlasts it is mailed once the cooldown is over,
+// and gets its reminders and its recovery mail like any other.
+func TestHeldBackAnomalyIsMailedAfterTheCooldown(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.SMTPUser = "" // sending fails, mail stays queued in the outbox
+	mails := func() (n int) { a.db.QueryRow("SELECT COUNT(*) FROM outbox").Scan(&n); return }
+	wait := func(d time.Duration) { // move everything the state machine remembers into the past
+		for _, k := range []string{"last_alert_ts", "alert_last_mail", "alert_since"} {
+			a.kvSet(k, int64(a.kvFloat(k))-int64(d.Seconds()))
+		}
+	}
+	bad := Test{TS: time.Now().Unix(), OK: 0, Err: "no route"}
+	good := Test{TS: time.Now().Unix(), OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
+	a.handleState(true, bad, []string{"x"}, nil) // first outage: mailed
+	wait(20 * time.Minute)
+	a.handleState(false, good, nil, nil) // back: recovery mail
+	wait(20 * time.Minute)
+	a.handleState(true, bad, []string{"x"}, nil) // down again after 40 min: held back
+	if got := a.kvGet("alert_active", ""); got != "silent" || mails() != 2 {
+		t.Fatalf("inside the cooldown: state %q, %d mails, want silent and 2", got, mails())
+	}
+	wait(30 * time.Minute)
+	a.handleState(true, bad, []string{"x"}, nil) // still down after 70 min
+	if got := a.kvGet("alert_active", ""); got != "loud" || mails() != 3 {
+		t.Fatalf("after the cooldown: state %q, %d mails, want loud and 3", got, mails())
+	}
+	wait(30 * time.Minute)
+	a.handleState(true, bad, []string{"x"}, nil) // no second alert
+	if mails() != 3 {
+		t.Fatalf("%d mails half an hour later, want 3", mails())
+	}
+	a.db.Exec("DELETE FROM outbox") // all delivered
+	wait(6 * time.Hour)
+	a.handleState(true, bad, []string{"x"}, nil) // reminder
+	a.handleState(false, good, nil, nil)         // recovery
+	if mails() != 2 {
+		t.Fatalf("%d mails, want a reminder and a recovery", mails())
+	}
+}
+
+// A held-back anomaly stays held back during planned maintenance, also when the cooldown ends inside it,
+// and is mailed by the first bad test after the maintenance.
+func TestHeldBackAnomalyWaitsForTheEndOfMaintenance(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.SMTPUser = "" // sending fails, mail stays queued in the outbox
+	mails := func() (n int) { a.db.QueryRow("SELECT COUNT(*) FROM outbox").Scan(&n); return }
+	now := time.Now()
+	a.kvSet("alert_active", "silent")
+	a.kvSet("alert_since", now.Add(-90*time.Minute).Unix())
+	a.kvSet("last_alert_ts", now.Add(-2*time.Hour).Unix()) // the cooldown is over
+	id, err := a.addMaint(now.Add(-time.Hour).Unix(), now.Add(time.Hour).Unix(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	silentCloudflare(t)
+	old := cfTimeout
+	cfTimeout = 100 * time.Millisecond
+	defer func() { cfTimeout = old }()
+	a.cfg.Bin, a.cfg.RetestDelay = failingBin(t), time.Millisecond
+	a.cycle(context.Background())
+	if got := a.kvGet("alert_active", ""); got != "silent" || mails() != 0 {
+		t.Fatalf("during maintenance: state %q, %d mails, want silent and 0", got, mails())
+	}
+	a.delMaint(id)
+	a.cycle(context.Background())
+	if got := a.kvGet("alert_active", ""); got != "loud" || mails() != 1 {
+		t.Fatalf("after maintenance: state %q, %d mails, want loud and 1", got, mails())
+	}
+}
+
+// Short outages inside the cooldown never send a mail, however many there are.
+func TestShortOutagesInsideTheCooldownAreNotMailed(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.SMTPUser = ""
+	a.kvSet("last_alert_ts", time.Now().Add(-30*time.Minute).Unix())
+	bad := Test{TS: time.Now().Unix(), OK: 0, Err: "no route"}
+	good := Test{TS: time.Now().Unix(), OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
+	for range 3 {
+		a.handleState(true, bad, []string{"x"}, nil)
+		a.handleState(false, good, nil, nil)
+	}
+	a.kvSet("last_alert_ts", time.Now().Add(-2*time.Hour).Unix())
+	a.handleState(false, good, nil, nil) // the cooldown is over and the line is fine
+	var n int
+	a.db.QueryRow("SELECT COUNT(*) FROM outbox").Scan(&n)
+	if n != 0 {
+		t.Fatalf("%d mails, want none", n)
+	}
+}
+
 func TestMailsOfTheSameDayShareAThread(t *testing.T) {
 	a := newTestApp(t)
 	a.cfg.SMTPUser = "" // keep mails queued

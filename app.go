@@ -183,23 +183,24 @@ func (a *App) cycle(ctx context.Context) {
 }
 
 // handleState drives the alert state machine: ""(ok) -> "loud" (alerted) / "silent"
-// (inside the cooldown, no mail) -> back to "" with a recovery mail when it was loud.
+// (inside the cooldown, no mail yet; "loud" if it outlasts the cooldown) -> back to "" with a recovery mail when it was loud.
 func (a *App) handleState(confirmed bool, t Test, reasons []string, base *Baseline) {
 	now := time.Now()
 	active := a.kvGet("alert_active", "")
 	if confirmed {
-		switch {
-		case active == "":
+		if active == "" {
 			a.kvSet("alert_since", t.TS)
+		}
+		cooled := now.Sub(time.Unix(int64(a.kvFloat("last_alert_ts")), 0)) > a.cfg.Cooldown
+		switch {
+		case active != "loud" && cooled: // new, or held back until now: the cooldown delays a mail, it never cancels it
+			a.kvSet("alert_active", "loud")
+			a.kvSet("last_alert_ts", now.Unix())
 			a.kvSet("alert_last_mail", now.Unix())
-			if now.Sub(time.Unix(int64(a.kvFloat("last_alert_ts")), 0)) > a.cfg.Cooldown {
-				a.kvSet("alert_active", "loud")
-				a.kvSet("last_alert_ts", now.Unix())
-				a.queueMail(kindAlert, t, reasons, base, 0)
-			} else {
-				a.kvSet("alert_active", "silent")
-				a.addEvent("suppressed", "Anomaly again, email held back (cooldown)")
-			}
+			a.queueMail(kindAlert, t, reasons, base, 0)
+		case active == "":
+			a.kvSet("alert_active", "silent")
+			a.addEvent("suppressed", "Anomaly again, email held back (cooldown)")
 		case active == "loud" && now.Sub(time.Unix(int64(a.kvFloat("alert_last_mail")), 0)) > a.cfg.Reminder:
 			a.kvSet("alert_last_mail", now.Unix())
 			a.queueMail(kindReminder, t, reasons, base, int64(a.kvFloat("alert_since")))
