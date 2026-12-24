@@ -94,7 +94,8 @@ func TestShellAliasReadsThePortLikeTheApp(t *testing.T) {
 	if err := os.CopyFS(filepath.Join(root, "scripts"), os.DirFS("scripts")); err != nil {
 		t.Fatal(err)
 	}
-	for _, env := range []string{"PORT=9123", "PORT=9123   # dashboard", `PORT="9123" # dashboard`, "PORT = '9123'", "PORT=", "# PORT=9123", "MIN_UP=5"} {
+	for _, env := range []string{"PORT=9123", "PORT=9123   # dashboard", `PORT="9123" # dashboard`, "PORT = '9123'", "PORT=", "# PORT=9123", "MIN_UP=5",
+		"PORT=\nPORT=9000", "PORT=9123\nPORT=9000", "PORT=9123abc", "PORT=9123.0", "PORT=9123#5", "PORT='9123' x", "PORT=# none", "  PORT=\t9123\t# dashboard\r"} {
 		if err := os.WriteFile(filepath.Join(root, ".env"), []byte(env+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
