@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -20,6 +21,10 @@ import (
 // one TCP stream), a warm-up window that is thrown away, then the mean rate over
 // the remaining window. Bytes are counted on the wire side of each stream.
 var cfHost = "https://speed.cloudflare.com" // a var so tests can point it elsewhere
+
+// cfTimeout bounds a whole Cloudflare test. The scheduler waits for it, so a peer that accepts the
+// connection and then stays silent must not stop the monitor. A healthy test takes about 20 seconds.
+var cfTimeout = 90 * time.Second
 
 const (
 	cfStreams  = 6
@@ -101,12 +106,27 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 	defer a.setRunning(false)
 	cl := cfClient()
 	defer cl.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(ctx, cfTimeout)
+	defer cancel()
 
-	fail := func(err error) Test { t.Err = tail("cloudflare: "+err.Error(), 200); return t }
+	fail := func(err error) Test {
+		t.Err = tail("cloudflare: "+err.Error(), 200)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t.Err = fmt.Sprintf("cloudflare: timeout (>%.0fs)", cfTimeout.Seconds())
+		}
+		return t
+	}
+	get := func(path string) (*http.Response, error) { // like cl.Get, but ends with ctx
+		req, err := http.NewRequestWithContext(ctx, "GET", cfHost+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		return cl.Do(req)
+	}
 
 	// Location (data center) and ping.
 	colo, ip := "", ""
-	if resp, err := cl.Get(cfHost + "/cdn-cgi/trace"); err == nil {
+	if resp, err := get("/cdn-cgi/trace"); err == nil {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
 		for _, l := range strings.Split(string(b), "\n") {
@@ -123,7 +143,7 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 	var rtts []float64
 	for i := 0; i < cfPings+2; i++ {
 		s := time.Now()
-		resp, err := cl.Get(fmt.Sprintf("%s/__down?bytes=0&r=%d", cfHost, i))
+		resp, err := get(fmt.Sprintf("/__down?bytes=0&r=%d", i))
 		if err != nil {
 			return fail(err)
 		}
