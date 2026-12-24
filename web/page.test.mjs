@@ -103,3 +103,13 @@ test('a late history or event list for the previous range is ignored', async () 
   assert.doesNotMatch(p.el('#rows').innerHTML, /30 day list/)
   assert.doesNotMatch(p.el('#events').innerHTML, /30 day list/)
 })
+
+test('a good result between failures shows up on both charts', async () => {
+  const at = i => now - (90 - i) * 1800
+  const rows = Array.from({ length: 90 }, (_, i) => [40, 41, 43, 44].includes(i) ? failed(at(i)) : good(at(i))) // 42 is on its own
+  const p = page(url => ({ body: url.startsWith('api/data') ? data(rows) : list }))
+  await p.settle()
+  const dots = p.drawn.filter(d => d.r === 1.8)
+  assert.equal(dots.filter(d => d.canvas === '#cSpeed').length, 2) // download and upload
+  assert.equal(dots.filter(d => d.canvas === '#cPing').length, 1)
+})

@@ -487,24 +487,24 @@ function chart(canvas, series, o) {
   });
   // series
   const gap = D.interval * 2.6;
+  const joined = (a, b) => !!(a && b && a.ok && b.ok && b.ts - a.ts < gap);   // a line connects these two
+  const dots = rows.map((r, i) => rows.length < 70 || !joined(rows[i - 1], r) && !joined(r, rows[i + 1]));   // a lone result has no line, only its dot shows it
   series.forEach(s => {
     const col = css(s.color);
     c.strokeStyle = col; c.lineWidth = rows.length > 400 ? 1.25 : 1.75; c.lineJoin = 'round'; c.beginPath();
-    let prev = null;
-    rows.forEach(r => {
-      if (!r.ok) { prev = null; return; }
-      const x = X(r.ts), y = Y(r[s.k]);
-      if (prev && r.ts - prev < gap) c.lineTo(x, y); else c.moveTo(x, y);
-      prev = r.ts;
-    });
-    c.stroke();
-    rows.forEach(r => {
+    rows.forEach((r, i) => {
       if (!r.ok) return;
       const x = X(r.ts), y = Y(r[s.k]);
-      if (!o.marks) { if (rows.length < 70) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); } }
+      if (joined(rows[i - 1], r)) c.lineTo(x, y); else c.moveTo(x, y);
+    });
+    c.stroke();
+    rows.forEach((r, i) => {
+      if (!r.ok) return;
+      const x = X(r.ts), y = Y(r[s.k]);
+      if (!o.marks) { if (dots[i]) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); } }
       else if (r.flag === 'anomaly') { c.fillStyle = css('--bad'); c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); }
       else if (r.flag === 'suspect') { c.strokeStyle = css('--warn'); c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 3.5, 0, 7); c.stroke(); }
-      else if (rows.length < 70) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); }
+      else if (dots[i]) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); }
     });
   });
   // gagal = tanda merah di dasar
