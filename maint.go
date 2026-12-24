@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -157,6 +158,19 @@ const maintUsage = `usage: speedtest-monitoring maint list
        speedtest-monitoring maint add "2026-12-17 01:00" "2026-12-17 05:00" [note...]
        speedtest-monitoring maint rm <id>
 times are local time of this machine`
+
+// needDB refuses to work on a database that is not there. .env and DATA_DIR are relative to the current
+// folder, so from another folder openDB would make a new, empty one that the running monitor never reads.
+func needDB(dir string) error {
+	p, err := filepath.Abs(filepath.Join(dir, "speedtest.db"))
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(p); err != nil {
+		return fmt.Errorf("no monitor database: %w\nrun this from the folder the monitor runs in (after its first start), or set DATA_DIR", err)
+	}
+	return nil
+}
 
 func (a *App) maintCLI(args []string) int {
 	switch {
