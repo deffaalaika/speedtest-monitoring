@@ -591,3 +591,43 @@ func TestDataCarriesTheLatestTestsForAnyRange(t *testing.T) {
 		t.Fatalf("last=%+v last_ok=%+v", d.Last, d.LastOK)
 	}
 }
+
+// Mail is read on a phone, where localhost is the phone itself.
+func TestMailLinksToTheConfiguredAddress(t *testing.T) {
+	t.Setenv("ENV_FILE", "/dev/null")
+	t.Setenv("DASHBOARD_URL", "http://my-machine/speed/")
+	a := newTestApp(t)
+	bad := Test{TS: time.Now().Unix(), OK: 0, Err: "timeout"}
+	_, text, _ := a.buildMail(kindAlert, bad, []string{"x"}, nil, 0)
+	if !strings.Contains(text, "http://localhost:8765 (only on the machine that runs the monitor)") {
+		t.Errorf("without DASHBOARD_URL the text must say where the link opens:\n%s", text)
+	}
+	a.cfg = loadConfig()
+	_, text, body := a.buildMail(kindAlert, bad, []string{"x"}, nil, 0)
+	if !strings.Contains(text, "Dashboard: http://my-machine/speed/\n") || !strings.Contains(body, `href="http://my-machine/speed/"`) {
+		t.Errorf("the mail does not link to DASHBOARD_URL:\n%s\n%s", text, body)
+	}
+}
+
+// Only a web address may become the link in a mail; anything else keeps the default.
+func TestDashboardURLIsValidated(t *testing.T) {
+	t.Setenv("ENV_FILE", "/dev/null")
+	for in, want := range map[string]string{
+		"":                       "",
+		"http://my-machine/":     "http://my-machine/",
+		"https://example.com/s/": "https://example.com/s/",
+		"my-machine":             "",
+		"my-machine:8765":        "",
+		"javascript:alert(1)":    "",
+		"file:///etc/hosts":      "",
+		"http://":                "",
+		"http://:8765":           "",
+		"http://me:secret@host/": "",
+		"http://my machine/":     "",
+	} {
+		t.Setenv("DASHBOARD_URL", in)
+		if got := loadConfig().DashboardURL; got != want {
+			t.Errorf("DASHBOARD_URL=%q gave %q, want %q", in, got, want)
+		}
+	}
+}

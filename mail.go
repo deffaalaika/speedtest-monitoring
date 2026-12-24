@@ -59,7 +59,14 @@ func val(p *float64, unit string) string {
 	return fmt.Sprintf("%.0f %s", *p, unit)
 }
 
-func (a *App) dashURL() string { return fmt.Sprintf("http://localhost:%d", a.cfg.Port) }
+// dashURL is the dashboard's address for emails, and a note about where it opens. Mail is read on other
+// devices, where localhost is the reader's own device, so DASHBOARD_URL can name the address that works there.
+func (a *App) dashURL() (url, note string) {
+	if a.cfg.DashboardURL != "" {
+		return a.cfg.DashboardURL, ""
+	}
+	return fmt.Sprintf("http://localhost:%d", a.cfg.Port), " (only on the machine that runs the monitor)"
+}
 
 // buildMail renders the plain-text and HTML bodies for an alert, reminder or recovery mail.
 func (a *App) buildMail(kind mailKind, t Test, reasons []string, base *Baseline, since int64) (subject, text, body string) {
@@ -121,7 +128,8 @@ func (a *App) buildMail(kind mailKind, t Test, reasons []string, base *Baseline,
 			fmt.Fprintf(&b, "%s  FAILED (%s)\n", fmtT(r.TS), r.Err)
 		}
 	}
-	fmt.Fprintf(&b, "\nDashboard: %s (reachable from this machine or over Tailscale)\n", a.dashURL())
+	dash, note := a.dashURL()
+	fmt.Fprintf(&b, "\nDashboard: %s%s\n", dash, note)
 	text = b.String()
 
 	// ---- HTML
@@ -175,7 +183,7 @@ func (a *App) buildMail(kind mailKind, t Test, reasons []string, base *Baseline,
 				td, fmtT(r.TS), td, e(r.Err))
 		}
 	}
-	fmt.Fprintf(&h, `</table><p style="margin-top:16px"><a href="%s" style="color:#4a6fd6">Open dashboard</a> (this machine or Tailscale only)</p></div>`, a.dashURL())
+	fmt.Fprintf(&h, `</table><p style="margin-top:16px"><a href="%s" style="color:#4a6fd6">Open dashboard</a>%s</p></div>`, e(dash), e(note))
 	return subject, text, h.String()
 }
 

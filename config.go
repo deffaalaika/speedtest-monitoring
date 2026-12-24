@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
@@ -27,6 +28,7 @@ type Config struct {
 	Bind         string
 	Port         int
 	AllowedHosts map[string]bool
+	DashboardURL string // address used in emails, "" = localhost
 
 	// Anomaly rules
 	MinDown     float64       // Mbps: below this is always an anomaly
@@ -113,6 +115,20 @@ func envInt(k string, d int) int { return int(envFloat(k, float64(d))) }
 func minutes(m float64) time.Duration { return time.Duration(m * float64(time.Minute)) }
 func hours(h float64) time.Duration   { return time.Duration(h * float64(time.Hour)) }
 
+// dashboardURL checks the address that goes into emails: a full http or https one, without a login in it.
+// The value itself is not logged, it may hold a password.
+func dashboardURL(s string) string {
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		fmt.Fprintln(os.Stderr, "DASHBOARD_URL is not an http(s) address without a user name, using localhost")
+		return ""
+	}
+	return u.String()
+}
+
 func loadConfig() Config {
 	loadDotEnv(envStr("ENV_FILE", ".env"))
 
@@ -151,6 +167,7 @@ func loadConfig() Config {
 		Bind:         envStr("BIND", "127.0.0.1"),
 		Port:         envInt("PORT", 8765),
 		AllowedHosts: hosts,
+		DashboardURL: dashboardURL(envStr("DASHBOARD_URL", "")),
 
 		MinDown:     envFloat("MIN_DOWN", 100),
 		MinUp:       envFloat("MIN_UP", 100),
