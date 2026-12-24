@@ -9,21 +9,23 @@ const script = fs.readFileSync(new URL('./index.html', import.meta.url), 'utf8')
 // page() starts the script. answer(url) returns what the server says: {status, body, wait: a promise to wait for}.
 // drawn collects the dots on the charts as {canvas, x, y, r}.
 function page(answer) {
-  const els = {}, drawn = [], asked = []
+  const els = {}, drawn = [], asked = [], limits = []
   const el = id => els[id] ??= {
     id, style: {}, dataset: { h: '300' }, value: '', textContent: '', innerHTML: '', className: '', clientWidth: 350, clientHeight: 300, firstChild: { nodeValue: '–' },
-    classList: { add(c) { els[id].className += ' ' + c } }, addEventListener() {}, querySelectorAll: () => [], getBoundingClientRect: () => ({ left: 0, top: 0, width: 350 }),
+    classList: { add(c) { els[id].className += ' ' + c } }, addEventListener() {}, querySelectorAll() { return this.buttons = [...this.innerHTML.matchAll(/<button[^>]*data-h="(\d+)" class="(\w*)"/g)].map(m => ({ dataset: { h: m[1] }, on: m[2] === 'on' })) }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 350 }),
     getContext: () => new Proxy({}, { get: (o, k) => k === 'measureText' ? () => ({ width: 40 }) : k === 'arc' ? (x, y, r) => drawn.push({ canvas: id, x, y, r }) : o[k] ?? (() => {}) }),
   }
   const ctx = vm.createContext({
     console, Date, Math, URLSearchParams, Promise, clearTimeout() {}, setTimeout: () => 0, setInterval: () => 0, addEventListener() {}, matchMedia: () => ({ matches: false }),
     getComputedStyle: () => ({ getPropertyValue: () => '#fff' }), localStorage: { getItem: () => null, setItem() {} },
     document: { querySelector: el, documentElement: {} },
-    fetch: async url => { asked.push(url); const a = answer(url); await a.wait; return { ok: (a.status ?? 200) < 400, status: a.status ?? 200, json: async () => { if (typeof a.body === 'string') throw new SyntaxError('not JSON'); return a.body } } },
+    // a time limit that only runs out when the test says so
+    AbortSignal: { timeout: ms => { let end; const gone = new Promise((_, reject) => { end = () => reject(new Error('timed out')) }); gone.catch(() => {}); limits.push({ ms, end }); return { gone } } },
+    fetch: async (url, o) => { asked.push(url); const a = answer(url); await Promise.race([a.wait, o?.signal?.gone ?? a.wait]); return { ok: (a.status ?? 200) < 400, status: a.status ?? 200, json: async () => { if (typeof a.body === 'string') throw new SyntaxError('not JSON'); return a.body } } },
   })
   ctx.window = ctx
   vm.runInContext(script, ctx)
-  return { el, drawn, asked, run: code => vm.runInContext(code, ctx), settle: () => new Promise(r => setTimeout(r, 20)) }
+  return { el, drawn, asked, limits, run: code => vm.runInContext(code, ctx), settle: () => new Promise(r => setTimeout(r, 20)) }
 }
 
 const now = Date.now() / 1000
@@ -112,4 +114,35 @@ test('a good result between failures shows up on both charts', async () => {
   const dots = p.drawn.filter(d => d.r === 1.8)
   assert.equal(dots.filter(d => d.canvas === '#cSpeed').length, 2) // download and upload
   assert.equal(dots.filter(d => d.canvas === '#cPing').length, 1)
+})
+
+test('a request that hangs is given up on, and no other is started meanwhile', async () => {
+  let hang = false
+  const p = page(url => ({ wait: hang ? new Promise(() => {}) : undefined, body: url.startsWith('api/data') ? data([good(now - 60)], 48, { next_run: now - 1 }) : list }))
+  await p.settle()
+  assert.equal(p.limits.length, p.asked.length) // every request has a time limit
+  assert.ok(p.limits.every(l => l.ms === 15000))
+  hang = true
+  p.run('load()')
+  const before = p.asked.length
+  p.run('lastTry = 0; for (let i = 0; i < 5; i++) tickNext()')
+  assert.equal(p.asked.length, before)
+  p.run('rangeH = 6; load()') // the viewer's choice does not wait
+  assert.equal(p.asked.length, before + 1)
+  p.limits.forEach(l => l.end())
+  await p.settle()
+  assert.equal(p.el('#state').textContent, 'Not responding')
+  p.run('lastTry = 0; tickNext()')
+  assert.equal(p.asked.length, before + 1) // offline: the slower retry takes over
+})
+
+test('the chosen range is marked at once, also while the monitor is down', async () => {
+  let down = false
+  const p = page(url => down ? { status: 502, body: 'down' } : { body: url.startsWith('api/data') ? data([good(now - 60)], 48) : list })
+  await p.settle()
+  down = true
+  await p.run('load()')
+  p.el('#range').buttons.find(b => b.dataset.h === '6').onclick()
+  assert.match(p.el('#range').innerHTML, /data-h="6" class="on"/)
+  assert.doesNotMatch(p.el('#range').innerHTML, /data-h="48" class="on"/)
 })

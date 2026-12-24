@@ -248,7 +248,8 @@ const f = (v, d = 0) => v == null ? '–' : v.toFixed(d);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
-let D = null, hoverTs = null, skew = 0, lastTry = 0, offline = false, loadTimer = null;
+let D = null, hoverTs = null, skew = 0, lastTry = 0, offline = false, loadTimer = null, pending = null;   // the newest load still waiting
+const LIMIT_MS = 15000;   // an unreachable machine never answers, so every request gives up
 
 // Range presets in hours. Only those within the server's retention (STORE_DAYS) are shown.
 const PRESETS = [[6, '6h'], [24, '24h'], [48, '48h'], [72, '3d'], [168, '7d'], [336, '14d'], [720, '30d']];
@@ -265,6 +266,7 @@ function buildRange() {
     rangeH = +b.dataset.h;
     try { localStorage.setItem('range', rangeH); } catch (e) {}
     pg.t.n = pg.e.n = 0;
+    buildRange();   // mark the choice now; the answer may be slow or never come
     load();
   });
 }
@@ -272,11 +274,13 @@ function buildRange() {
 async function load() {
   const want = rangeH;
   lastTry = Date.now();
+  const me = pending = {};
   let d = null;
   try {
-    const r = await fetch('api/data' + (want ? '?hours=' + want : ''), {cache: 'no-store'});
+    const r = await fetch('api/data' + (want ? '?hours=' + want : ''), {cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS)});
     if (r.ok) d = await r.json();
   } catch (e) {}
+  if (pending === me) pending = null;
   if (want !== rangeH) return;        // another range was chosen meanwhile, and its own request is under way
   offline = !d;
   if (d) {
@@ -286,10 +290,16 @@ async function load() {
   }
   clearTimeout(loadTimer);
   const busy = !offline && (D.running || D.retest_at > D.now);
-  loadTimer = setTimeout(load, busy ? 4000 : 20000);   // more often while a test is running
+  loadTimer = setTimeout(autoLoad, busy ? 4000 : 20000);   // more often while a test is running
   $('#off').style.display = offline ? 'block' : 'none';
   if (offline) { $('#dot').className = 'dot warn'; $('#state').textContent = 'Not responding'; $('#next').textContent = ''; }
   else render();
+}
+
+// What the page asks on its own never piles up behind a request that is still waiting.
+function autoLoad() {
+  if (pending) loadTimer = setTimeout(autoLoad, 1000);
+  else load();
 }
 
 // Maintenance windows come from the ISP and are entered with the maint CLI. Times shown are local.
@@ -378,7 +388,7 @@ function pager(el, p, total, fn) {
 async function loadTests() {
   try {
     const p = pg.t, q = new URLSearchParams({limit: p.size, offset: p.n * p.size, hours: rangeH || '', status: $('#fStatus').value, sort: $('#fSort').value});
-    const r = await (await fetch('api/tests?' + q, {cache: 'no-store'})).json();
+    const r = await (await fetch('api/tests?' + q, {cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS)})).json();
     if (q.get('hours') !== String(rangeH || '')) return;   // another range was chosen meanwhile
     const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
     if (p.n > last) { p.n = last; return loadTests(); }   // data terhapus (prune) -> mundur ke halaman valid
@@ -396,7 +406,7 @@ async function loadTests() {
 async function loadEvents() {
   try {
     const p = pg.e, q = new URLSearchParams({limit: p.size, offset: p.n * p.size, hours: rangeH || ''});
-    const r = await (await fetch('api/events?' + q, {cache: 'no-store'})).json();
+    const r = await (await fetch('api/events?' + q, {cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS)})).json();
     if (q.get('hours') !== String(rangeH || '')) return;   // another range was chosen meanwhile
     const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
     if (p.n > last) { p.n = last; return loadEvents(); }
@@ -415,7 +425,7 @@ function tickNext() {
   if (D.retest_at > now) { el.textContent = 'confirming · retest in ' + mmss(D.retest_at - now); return; }
   const s = D.next_run - now;
   if (s > 0) el.textContent = 'next test in ' + mmss(s);
-  else { el.textContent = 'starting…'; if (Date.now() - lastTry > 3000) load(); }
+  else { el.textContent = 'starting…'; if (!pending && Date.now() - lastTry > 3000) load(); }
 }
 
 /* ---------- chart ---------- */
