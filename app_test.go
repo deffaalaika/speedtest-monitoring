@@ -298,7 +298,7 @@ func TestThrottleIsNotAnOutage(t *testing.T) {
 	}
 }
 
-func TestCloudflare429IsThrottle(t *testing.T) {
+func TestCloudflare429IsRefused(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("bytes") != "0" && r.URL.Path == "/__down" {
 			w.WriteHeader(http.StatusTooManyRequests)
@@ -312,8 +312,8 @@ func TestCloudflare429IsThrottle(t *testing.T) {
 	cfHost = srv.URL
 	defer func() { cfHost = old }()
 	a := newTestApp(t)
-	if got := a.runCloudflareTest(context.Background()); !got.throttled() {
-		t.Fatalf("429 not mapped to throttle: %+v", got)
+	if got := a.runCloudflareTest(context.Background()); !got.refused() {
+		t.Fatalf("429 not mapped to a refusal: %+v", got)
 	}
 	if got := serverTimingMs("cfSpeedEdge;dur=2, cfSpeedWorker;dur=21"); got != 23 {
 		t.Fatalf("serverTimingMs = %v, want 23", got)

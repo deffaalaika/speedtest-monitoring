@@ -116,9 +116,7 @@ func (a *App) cycle(ctx context.Context) {
 			a.addEvent("fallback", "Ookla rate limit hit, used Cloudflare for this test")
 			t, fellBack = cf, true
 			a.ooklaThrottled() // still back off Ookla
-		} else if cf.throttled() {
-			t = cf // both limited: handleThrottle below skips this round
-		}
+		} // else t stays Ookla's refusal, and handleThrottle below skips this round
 	}
 	if ctx.Err() != nil || a.handleThrottle(t) {
 		return
@@ -158,8 +156,9 @@ func (a *App) cycle(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	if a.handleThrottle(t2) {
-		// Cannot confirm. Do not alert on an unconfirmed dip; the next run decides.
+	if t2.refused() {
+		// Cannot confirm. Do not alert on an unconfirmed dip; the next run, at its usual time, decides.
+		a.addEvent("unconfirmed", "Bad result not confirmed, retest "+t2.Err+": "+strings.Join(reasons, "; "))
 		return
 	}
 	reasons2 := evaluate(t2, base, a.cfg)

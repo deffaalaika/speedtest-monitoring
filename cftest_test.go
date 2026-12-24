@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -73,5 +77,48 @@ func TestSilentRetestIsAnAnomaly(t *testing.T) {
 	a.db.QueryRow("SELECT msg FROM events WHERE kind='anomaly'").Scan(&msg)
 	if a.kvGet("alert_active", "") != "loud" || !strings.Contains(msg, "timeout") {
 		t.Fatalf("alert %q, event %q", a.kvGet("alert_active", ""), msg)
+	}
+}
+
+// answeringCloudflare points the Cloudflare test at a server that answers every request with this status.
+func answeringCloudflare(t *testing.T, code int) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		w.WriteHeader(code)
+		w.Write(make([]byte, 6000)) // an error page
+	}))
+	old := cfHost
+	cfHost = srv.URL
+	t.Cleanup(func() { cfHost = old; srv.Close() })
+}
+
+// An error page is not a measurement.
+func TestCloudflareErrorPageIsNotAResult(t *testing.T) {
+	for _, code := range []int{403, 429, 503} {
+		answeringCloudflare(t, code)
+		if r := newTestApp(t).runCloudflareTest(context.Background()); r.OK != 0 || r.Down != nil || !strings.Contains(r.Err, strconv.Itoa(code)) {
+			t.Errorf("HTTP %d: ok=%d err=%q, want a refused test without numbers", code, r.OK, r.Err)
+		}
+	}
+}
+
+// Cloudflare refusing the confirmation test says nothing about Ookla: no blame, no longer wait.
+func TestRefusedRetestKeepsTheSchedule(t *testing.T) {
+	answeringCloudflare(t, http.StatusTooManyRequests)
+	a := newTestApp(t)
+	a.cfg.Bin, a.cfg.RetestDelay = failingBin(t), time.Millisecond
+	next := time.Now().Add(a.cfg.Interval)
+	a.setNextRun(next)
+	a.cycle(context.Background())
+	if a.throttles != 0 || !a.status().NextRun.Equal(next) {
+		t.Errorf("the next test moved by %v", a.status().NextRun.Sub(next))
+	}
+	var kind, msg string
+	a.db.QueryRow("SELECT kind, msg FROM events").Scan(&kind, &msg)
+	if kind != "unconfirmed" || strings.Contains(msg, "Ookla") {
+		t.Errorf("event %s: %q", kind, msg)
+	}
+	if got := a.kvGet("alert_active", ""); got != "" || len(a.recentTests(5)) != 1 {
+		t.Errorf("alert %q, %d tests stored, want no alert and only the first test", got, len(a.recentTests(5)))
 	}
 }

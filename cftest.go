@@ -124,6 +124,8 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 		return cl.Do(req)
 	}
 
+	refuse := func(code int) Test { t.Err = fmt.Sprintf("%s (HTTP %d)", errRefused, code); return t }
+
 	// Location (data center) and ping.
 	colo, ip := "", ""
 	if resp, err := get("/cdn-cgi/trace"); err == nil {
@@ -149,6 +151,9 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 		}
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return refuse(resp.StatusCode)
+		}
 		if i >= 2 { // first two include DNS, TCP and TLS setup
 			ms := float64(time.Since(s).Microseconds())/1000 - serverTimingMs(resp.Header.Get("Server-Timing"))
 			rtts = append(rtts, max(ms, 0.1))
@@ -166,7 +171,7 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 	jit := diffs[len(diffs)/2]
 
 	var dc, uc counter
-	var limited atomic.Bool
+	var refused atomic.Int32 // the HTTP status when it is not 200
 	down := rate(ctx, &dc, func(c context.Context) {
 		for c.Err() == nil {
 			req, _ := http.NewRequestWithContext(c, "GET", fmt.Sprintf("%s/__down?bytes=%d", cfHost, cfChunk), nil)
@@ -174,8 +179,8 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 			if err != nil {
 				return
 			}
-			if resp.StatusCode == http.StatusTooManyRequests {
-				limited.Store(true)
+			if resp.StatusCode != http.StatusOK {
+				refused.Store(int32(resp.StatusCode))
 				resp.Body.Close()
 				return
 			}
@@ -193,9 +198,8 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 	if ctx.Err() != nil {
 		return fail(ctx.Err())
 	}
-	if limited.Load() {
-		t.Err = errThrottled
-		return t
+	if code := refused.Load(); code != 0 {
+		return refuse(int(code))
 	}
 	up := rate(ctx, &uc, func(c context.Context) {
 		for c.Err() == nil {
@@ -206,19 +210,18 @@ func (a *App) runCloudflareTest(ctx context.Context) Test {
 			if err != nil {
 				return
 			}
-			if resp.StatusCode == http.StatusTooManyRequests {
-				limited.Store(true)
+			if resp.StatusCode != http.StatusOK {
+				refused.Store(int32(resp.StatusCode))
 			}
 			io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
-			if limited.Load() {
+			if refused.Load() != 0 {
 				return
 			}
 		}
 	})
-	if limited.Load() {
-		t.Err = errThrottled
-		return t
+	if code := refused.Load(); code != 0 {
+		return refuse(int(code))
 	}
 	if down <= 0 || up <= 0 {
 		return fail(fmt.Errorf("no throughput measured (down %.1f, up %.1f)", down, up))

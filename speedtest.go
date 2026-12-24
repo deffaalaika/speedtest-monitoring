@@ -19,6 +19,13 @@ const errThrottled = "rate limited by Ookla (too many requests)"
 
 func (t Test) throttled() bool { return t.Err == errThrottled }
 
+// errRefused starts the error of a test that Cloudflare answered with something else than the test data
+// (429, 403, 503, ...). The line works well enough to get that answer, so like errThrottled it is never
+// treated as an outage, and it is not a measurement either.
+const errRefused = "refused by Cloudflare"
+
+func (t Test) refused() bool { return strings.HasPrefix(t.Err, errRefused) }
+
 type ooklaLine struct {
 	Type     string `json:"type"`
 	Level    string `json:"level"`

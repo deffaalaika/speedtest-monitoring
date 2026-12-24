@@ -203,6 +203,7 @@ How the monitor copes:
 - Scheduled tests use Ookla. Confirmation retests use a built-in Cloudflare test (`speedtest-monitoring once-cf`), so they never spend Ookla's budget. These rows show `Cloudflare CGK` as server and are left out of the baseline.
 - If Ookla refuses a scheduled test, that round uses Cloudflare and Ookla rests for at least 90 minutes (2 h max).
 - If both refuse, the round is skipped with a `throttled` event. A refusal is never reported as an outage.
+- If Cloudflare refuses a confirmation retest (429, or any other error page), the result stays unconfirmed: an `unconfirmed` event, no email, and the next test runs at its usual time.
 
 ## Commands
 
