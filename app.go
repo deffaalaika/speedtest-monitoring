@@ -192,7 +192,8 @@ func (a *App) handleState(confirmed bool, t Test, reasons []string, base *Baseli
 		if active == "" {
 			a.kvSet("alert_since", t.TS)
 		}
-		cooled := now.Sub(time.Unix(int64(a.kvFloat("last_alert_ts")), 0)) > a.cfg.Cooldown
+		last := time.Unix(int64(a.kvFloat("last_alert_ts")), 0)
+		cooled := now.Sub(last) > a.cfg.Cooldown || last.After(now) // in the future: the clock was wrong back then
 		switch {
 		case active != "loud" && cooled: // new, or held back until now: the cooldown delays a mail, it never cancels it
 			a.kvSet("alert_active", "loud")

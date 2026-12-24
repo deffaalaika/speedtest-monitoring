@@ -176,6 +176,17 @@ func TestShortOutagesInsideTheCooldownAreNotMailed(t *testing.T) {
 	}
 }
 
+// A clock that was ahead when the last alert went out must not hold back alerts until it is that late again.
+func TestLastAlertInTheFutureDoesNotHoldBackAlerts(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.SMTPUser = ""
+	a.kvSet("last_alert_ts", time.Now().Add(48*time.Hour).Unix())
+	a.handleState(true, Test{TS: time.Now().Unix(), OK: 0, Err: "no route"}, []string{"x"}, nil)
+	if got := a.kvGet("alert_active", ""); got != "loud" {
+		t.Fatalf("state %q, want loud", got)
+	}
+}
+
 func TestMailsOfTheSameDayShareAThread(t *testing.T) {
 	a := newTestApp(t)
 	a.cfg.SMTPUser = "" // keep mails queued
