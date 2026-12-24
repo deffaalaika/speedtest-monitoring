@@ -66,7 +66,7 @@ cd speedtest-monitoring     # the folder the monitor runs in: .env and data/ are
 ./speedtest-monitoring maint rm <id>
 ```
 
-Times are local to the machine. During a window tests keep running (the numbers are useful evidence) but they are flagged `maint`: no retest, no alert, reminder or recovery email, and they stay out of the baseline. The dashboard shows a banner before and during the window, shades it on the charts, and `/api/summary` carries a `notice` line. If the maintenance overruns, bad tests in the 30 minutes after the end are still treated as maintenance; a healthy test in that grace period closes the window early, and after it normal alerting resumes.
+Times are local to the machine. During a window tests keep running (the numbers are useful evidence) but they are flagged `maint`: no retest, no alert or reminder email, and they stay out of the baseline. If an alert was already open when the window began, a healthy test still closes it and sends the recovery email. The dashboard shows a banner before and during the window, shades it on the charts, and `/api/summary` carries a `notice` line. If the maintenance overruns, bad tests in the 30 minutes after the end are still treated as maintenance; a healthy test in that grace period closes the window early, and after it normal alerting resumes.
 
 ## Quick start
 
@@ -215,6 +215,8 @@ How the monitor copes:
 ```
 speedtest-monitoring              run the monitor and dashboard
 speedtest-monitoring once         run one test, print the JSON result, store nothing
+speedtest-monitoring once-cf      the same with the built-in Cloudflare test
+speedtest-monitoring maint        add, list and remove planned maintenance windows
 speedtest-monitoring test-mail    send a sample alert + recovery pair to verify SMTP and threading
 speedtest-monitoring version
 ```
@@ -251,6 +253,8 @@ config.go      env / .env loading
 app.go         scheduler, retest logic, alert state machine
 anomaly.go     the detection rules (pure function, unit tested)
 speedtest.go   runs the Ookla CLI and parses its JSON
+cftest.go      built-in Cloudflare speed test (retests, and when Ookla refuses)
+maint.go       planned maintenance windows and their command line
 mail.go        email rendering and SMTP delivery, with an outbox for retries
 db.go          SQLite storage and the baseline calculation
 server.go      HTTP server and JSON API

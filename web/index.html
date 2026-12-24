@@ -366,14 +366,14 @@ function render() {
   $('#stats').innerHTML = cell('Download', S.down) + cell('Upload', S.up) + cell('Ping (ms)', S.ping, '', 1) +
     `<div><div class="k">Successful tests</div><div class="v mono">${D.ok_count}/${D.total} <em>(${pct}%)</em></div></div>`;
 
-  if (!pg.t.n) loadTests();   // halaman 1 ikut auto-refresh; halaman lain dibiarkan
+  if (!pg.t.n) loadTests();   // page 1 follows the auto-refresh, other pages stay as they are
   if (!pg.e.n) loadEvents();
 
   drawAll();
 }
 
 function mmss(sec) { sec = Math.max(0, Math.ceil(sec)); return pad(Math.floor(sec / 60)) + ':' + pad(sec % 60); }
-/* ---------- tabel berhalaman (seluruh riwayat 30 hari) ---------- */
+/* ---------- paged tables ---------- */
 const pg = {t: {n: 0, size: 15}, e: {n: 0, size: 10}};
 const num = v => v.toLocaleString('en-US');
 
@@ -391,7 +391,7 @@ async function loadTests() {
     const r = await (await fetch('api/tests?' + q, {cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS)})).json();
     if (q.get('hours') !== String(rangeH || '')) return;   // another range was chosen meanwhile
     const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
-    if (p.n > last) { p.n = last; return loadTests(); }   // data terhapus (prune) -> mundur ke halaman valid
+    if (p.n > last) { p.n = last; return loadTests(); }   // rows were pruned: go back to a page that exists
     $('#rows').innerHTML = r.rows.map(t => {
       const cls = t.flag === 'maint' ? 'mnt' : !t.ok || t.flag === 'anomaly' ? 'bad' : t.flag === 'suspect' ? 'sus' : '';
       const tag = t.flag === 'maint' ? 'maintenance' : !t.ok ? 'failed' : t.flag === 'anomaly' ? 'anomaly' : t.flag === 'suspect' ? 'blip' : '';
@@ -467,7 +467,7 @@ function chart(canvas, series, o) {
     if (d.getTime() / 1000 < t0) d.setDate(d.getDate() + 1);
     for (; d.getTime() / 1000 < t1; d.setDate(d.getDate() + step)) ticks.push({t: d.getTime() / 1000, label: d.getDate() + ' ' + MON[d.getMonth()]});
   } else {
-    const hrs = [1, 2, 3, 4, 6, 12, 24].find(h => h * pxPerHour >= 88) || 24;   // renggang otomatis di layar sempit
+    const hrs = [1, 2, 3, 4, 6, 12, 24].find(h => h * pxPerHour >= 88) || 24;   // further apart on narrow screens
     const d0 = new Date(t0 * 1000); d0.setMinutes(0, 0, 0); d0.setHours(Math.ceil((d0.getHours() + (d0.getTime() / 1000 < t0 ? 1 : 0)) / hrs) * hrs);
     for (let d = d0; d.getTime() / 1000 < t1; d = new Date(d.getTime() + hrs * 3600e3))
       ticks.push({t: d.getTime() / 1000, label: d.getHours() === 0 ? DAYS[d.getDay()] + ' 00:00' : pad(d.getHours()) + ':00'});
@@ -480,7 +480,7 @@ function chart(canvas, series, o) {
     c.strokeStyle = css('--line'); c.beginPath(); c.moveTo(Math.round(x) + .5, T); c.lineTo(Math.round(x) + .5, H - B); c.stroke();
     c.fillStyle = css('--faint');
     const w = c.measureText(label).width;
-    if (x - w / 2 < lastEnd + 10) continue;   // jangan numpuk label sebelumnya
+    if (x - w / 2 < lastEnd + 10) continue;   // do not overlap the previous label
     c.fillText(label, x, H - B + 7);
     lastEnd = x + w / 2;
   }
@@ -518,7 +518,7 @@ function chart(canvas, series, o) {
       else if (dots[i]) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); }
     });
   });
-  // gagal = tanda merah di dasar
+  // a failed test = a red mark at the bottom
   c.fillStyle = css('--bad');
   rows.forEach(r => { if (!r.ok && r.flag !== 'maint') c.fillRect(X(r.ts) - 1, H - B - 14, 2, 14); });
   c.globalAlpha = 1;
