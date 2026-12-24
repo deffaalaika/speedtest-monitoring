@@ -2,6 +2,8 @@ module github.com/deffaalaika/speedtest-monitoring
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require modernc.org/sqlite v1.63.0
 
 require (
