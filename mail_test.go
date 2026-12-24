@@ -18,10 +18,13 @@ import (
 )
 
 // fakeSMTP is a mail server on this machine (STARTTLS, AUTH PLAIN). mode is "" (works), "silent"
-// (accepts the connection, says nothing), "no-login" (535) or "no-goodbye" (hangs up at QUIT).
+// (accepts the connection, says nothing), "no-login" (535), "no-goodbye" (hangs up at QUIT), "no-tls"
+// (refuses STARTTLS), "slow" (takes 400 ms to answer the mail) or "no-answer" (takes the mail, never says so).
+// It refuses for good any mail with the word "poison" in it.
 type fakeSMTP struct {
 	mode          atomic.Value
 	logins, mails atomic.Int32
+	hungUp        chan struct{} // "no-tls": the client closed the connection
 }
 
 func startSMTP(t *testing.T, a *App, mode string) *fakeSMTP {
@@ -43,7 +46,7 @@ func startSMTP(t *testing.T, a *App, mode string) *fakeSMTP {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close(); smtpRoots = nil })
-	s := &fakeSMTP{}
+	s := &fakeSMTP{hungUp: make(chan struct{}, 1)}
 	s.mode.Store(mode)
 	go func() {
 		for {
@@ -80,6 +83,11 @@ func (s *fakeSMTP) talk(c net.Conn, cfg *tls.Config) {
 			say("250-localhost\r\n250 AUTH PLAIN")
 		case strings.HasPrefix(cmd, "EHLO"):
 			say("250-localhost\r\n250 STARTTLS")
+		case cmd == "STARTTLS" && mode == "no-tls":
+			say("454 TLS not available")
+			io.Copy(io.Discard, r)
+			s.hungUp <- struct{}{}
+			return
 		case cmd == "STARTTLS":
 			say("220 go")
 			c, secure = tls.Server(c, cfg), true
@@ -93,12 +101,25 @@ func (s *fakeSMTP) talk(c net.Conn, cfg *tls.Config) {
 			say("235 ok")
 		case cmd == "DATA":
 			say("354 go")
+			poison := false
 			for line != ".\r\n" {
 				if line, err = r.ReadString('\n'); err != nil {
 					return
 				}
+				poison = poison || strings.Contains(line, "poison")
+			}
+			if poison {
+				say("554 refused")
+				continue
 			}
 			s.mails.Add(1)
+			switch mode {
+			case "slow":
+				time.Sleep(400 * time.Millisecond)
+			case "no-answer":
+				io.Copy(io.Discard, r)
+				return
+			}
 			say("250 accepted")
 		case cmd == "QUIT":
 			if mode != "no-goodbye" {
@@ -171,6 +192,74 @@ func TestDeliveredMailStuckInTheOutboxIsNotSentAgain(t *testing.T) {
 	}
 }
 
+// A server may take its time to answer a mail it already has. Giving up early would send it again.
+func TestSlowAnswerIsWaitedFor(t *testing.T) {
+	old := smtpTimeout
+	smtpTimeout = 250 * time.Millisecond
+	defer func() { smtpTimeout = old }()
+	a := newTestApp(t)
+	s := startSMTP(t, a, "slow")
+	queueOne(a, 0)
+	a.flushOutbox(true)
+	if n := s.mails.Load(); n != 1 || waiting(a) != 0 {
+		t.Fatalf("one mail was delivered %d times, %d still queued", n, waiting(a))
+	}
+}
+
+// Without any answer the mail may have arrived, so it is not sent again for an hour, not even when a
+// new mail comes in, which does go out.
+func TestUnansweredMailWaitsAnHour(t *testing.T) {
+	old := smtpAnswer
+	smtpAnswer = 200 * time.Millisecond
+	defer func() { smtpAnswer = old }()
+	a := newTestApp(t)
+	s := startSMTP(t, a, "no-answer")
+	queueOne(a, 0)
+	queueOne(a, 0)
+	a.flushOutbox(true)
+	if left := time.Until(a.nextFlush); s.mails.Load() != 1 || waiting(a) != 2 || left < 50*time.Minute {
+		t.Fatalf("%d sent, %d queued, next try in %v, want 1, 2 and about an hour", s.mails.Load(), waiting(a), left)
+	}
+	s.mode.Store("")
+	a.flushOutbox(true)
+	if s.mails.Load() != 2 || waiting(a) != 1 {
+		t.Fatalf("%d sent, %d queued, want the second mail gone and the first one waiting", s.mails.Load(), waiting(a))
+	}
+}
+
+// A mail the server refuses for good must not hold up the ones behind it, nor be offered every minute.
+func TestRefusedMailDoesNotBlockTheQueue(t *testing.T) {
+	a := newTestApp(t)
+	s := startSMTP(t, a, "")
+	a.db.Exec("INSERT INTO outbox(created,subject,text,html) VALUES(?,?,?,?)", time.Now().Unix(), "s", "poison", "h")
+	queueOne(a, 0)
+	a.flushOutbox(true)
+	if s.mails.Load() != 1 || waiting(a) != 1 {
+		t.Fatalf("%d sent, %d queued, want only the refused mail waiting", s.mails.Load(), waiting(a))
+	}
+	n := s.logins.Load()
+	a.flushOutbox(true)
+	if s.logins.Load() != n {
+		t.Fatal("the refused mail was offered again at once")
+	}
+	a.queueMail(kindReminder, Test{TS: time.Now().Unix(), OK: 0, Err: "no route"}, []string{"x"}, nil, 0)
+	if s.mails.Load() != 2 || waiting(a) != 1 {
+		t.Fatalf("%d sent, %d queued, want the reminder to pass the refused mail", s.mails.Load(), waiting(a))
+	}
+}
+
+func TestFailedStartTLSHangsUp(t *testing.T) {
+	a := newTestApp(t)
+	s := startSMTP(t, a, "no-tls")
+	queueOne(a, 0)
+	a.flushOutbox(true)
+	select {
+	case <-s.hungUp:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the connection was left open")
+	}
+}
+
 func TestRefusedLoginIsNotRetriedEveryMinute(t *testing.T) {
 	a := newTestApp(t)
 	s := startSMTP(t, a, "no-login")
@@ -219,5 +308,21 @@ func TestEventSaysWhetherTheMailLeft(t *testing.T) {
 	a.queueMail(kindReminder, bad, []string{"x"}, nil, 0)
 	if m := last(); !strings.HasPrefix(m, "Reminder email sent") || waiting(a) != 0 || s.mails.Load() != 2 {
 		t.Fatalf("event %q, %d queued, %d delivered", m, waiting(a), s.mails.Load())
+	}
+}
+
+// A mail that did arrive, but whose row could not be deleted at the time, is not reported as undelivered.
+func TestDeliveredMailIsNotCountedAsUndelivered(t *testing.T) {
+	a := newTestApp(t)
+	startSMTP(t, a, "")
+	queueOne(a, 8*24*time.Hour)
+	a.db.Exec("CREATE TRIGGER stuck BEFORE DELETE ON outbox BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+	a.flushOutbox(true)
+	a.db.Exec("DROP TRIGGER stuck")
+	a.prune()
+	var n int
+	a.db.QueryRow("SELECT COUNT(*) FROM events WHERE kind='undelivered'").Scan(&n)
+	if waiting(a) != 0 || n != 0 {
+		t.Fatalf("%d queued, %d undelivered events, want none", waiting(a), n)
 	}
 }

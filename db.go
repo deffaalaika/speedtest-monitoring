@@ -168,6 +168,9 @@ func (a *App) prune() {
 	a.db.Exec("DELETE FROM tests WHERE ts<?", cut)
 	a.db.Exec("DELETE FROM events WHERE ts<?", cut)
 	a.db.Exec("DELETE FROM maintenance WHERE end<?", cut)
+	for id := range a.delivered { // these did arrive, so they do not count below
+		a.unqueue(id)
+	}
 	if res, err := a.db.Exec("DELETE FROM outbox WHERE created<?", time.Now().Add(-outboxKeep).Unix()); err == nil {
 		if n, _ := res.RowsAffected(); n > 0 {
 			a.addEvent("undelivered", fmt.Sprintf("%d email(s) could not be sent for 7 days and were dropped", n))

@@ -178,9 +178,32 @@ func (a *App) buildMail(kind mailKind, t Test, reasons []string, base *Baseline,
 	return subject, text, h.String()
 }
 
-// smtpTimeout bounds a whole SMTP conversation. The scheduler sends the mail itself, so a server that
-// goes silent must not stop the monitor.
-var smtpTimeout = 60 * time.Second
+// The scheduler sends the mail itself, so a server that goes silent must not stop the monitor.
+// smtpTimeout bounds the SMTP conversation up to the mail itself. smtpAnswer bounds the wait for the
+// answer to that mail: longer, because a slow server may already have it, and giving up means sending it again.
+var (
+	smtpTimeout = 60 * time.Second
+	smtpAnswer  = 3 * time.Minute
+)
+
+var (
+	errMailRefused = errors.New("the server refused this mail")               // the next one may be fine
+	errNoAnswer    = errors.New("no answer to the mail, it may have arrived") // sending it again may duplicate it
+)
+
+// refusal marks a permanent no (5xx) as being about this one mail.
+func refusal(err error) error {
+	if permanent(err) {
+		return fmt.Errorf("%w: %w", errMailRefused, err)
+	}
+	return err
+}
+
+// permanent tells whether err is the server's own answer, and a final one.
+func permanent(err error) bool {
+	var said *textproto.Error
+	return errors.As(err, &said) && said.Code >= 500
+}
 
 var smtpRoots *x509.CertPool // nil = the system's; tests trust their own server
 
@@ -256,30 +279,27 @@ func (a *App) sendMail(subject, text, body, msgID, root string) error {
 	addr := net.JoinHostPort(c.SMTPHost, strconv.Itoa(c.SMTPPort))
 	d := &net.Dialer{Timeout: 30 * time.Second}
 	tlsCfg := &tls.Config{ServerName: c.SMTPHost, RootCAs: smtpRoots}
-	var client *smtp.Client
+	var conn net.Conn
+	var err error
 	if c.SMTPPort == 465 {
-		conn, err := tls.DialWithDialer(d, "tcp", addr, tlsCfg)
-		if err != nil {
-			return err
-		}
-		conn.SetDeadline(time.Now().Add(smtpTimeout))
-		if client, err = smtp.NewClient(conn, c.SMTPHost); err != nil {
-			return err
-		}
+		conn, err = tls.DialWithDialer(d, "tcp", addr, tlsCfg)
 	} else {
-		conn, err := d.Dial("tcp", addr)
-		if err != nil {
-			return err
-		}
-		conn.SetDeadline(time.Now().Add(smtpTimeout))
-		if client, err = smtp.NewClient(conn, c.SMTPHost); err != nil {
-			return err
-		}
-		if err = client.StartTLS(tlsCfg); err != nil {
+		conn, err = d.Dial("tcp", addr)
+	}
+	if err != nil {
+		return err
+	}
+	conn.SetDeadline(time.Now().Add(smtpTimeout))
+	client, err := smtp.NewClient(conn, c.SMTPHost) // closes conn when it fails
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	if c.SMTPPort != 465 {
+		if err := client.StartTLS(tlsCfg); err != nil {
 			return err
 		}
 	}
-	defer client.Close()
 	if err := client.Auth(smtp.PlainAuth("", c.SMTPUser, c.SMTPPass, c.SMTPHost)); err != nil {
 		return err
 	}
@@ -287,18 +307,24 @@ func (a *App) sendMail(subject, text, body, msgID, root string) error {
 		return err
 	}
 	if err := client.Rcpt(to.Address); err != nil {
-		return err
+		return refusal(err)
 	}
 	w, err := client.Data()
 	if err != nil {
-		return err
+		return refusal(err)
 	}
 	if _, err = w.Write(msg.Bytes()); err != nil {
 		return err
 	}
+	conn.SetDeadline(time.Now().Add(smtpAnswer))
 	if err = w.Close(); err != nil {
-		return err
+		var said *textproto.Error
+		if !errors.As(err, &said) {
+			return fmt.Errorf("%w: %w", errNoAnswer, err)
+		}
+		return refusal(err)
 	}
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
 	client.Quit() // the server accepted the mail at the end of DATA; a failed goodbye must not send it again
 	return nil
 }
@@ -306,7 +332,7 @@ func (a *App) sendMail(subject, text, body, msgID, root string) error {
 // queueMail stores the mail in the outbox first so it survives an offline moment, then tries to send.
 func (a *App) queueMail(kind mailKind, t Test, reasons []string, base *Baseline, since int64) {
 	if kind == kindReminder {
-		if a.flushOutbox(true); a.outboxHas(0) {
+		if !a.flushOutbox(true) {
 			return // an earlier mail about this has not even left yet; a pile of reminders behind it helps nobody
 		}
 	}
@@ -322,7 +348,7 @@ func (a *App) queueMail(kind mailKind, t Test, reasons []string, base *Baseline,
 	a.flushOutbox(true)
 	label := strings.ToUpper(string(kind[:1])) + string(kind[1:])
 	outcome := " email sent"
-	if a.outboxHas(id) {
+	if a.outboxHas(id) && !a.delivered[id] {
 		outcome = " email waiting to be sent"
 	}
 	detail := ": test failed / connection down"
@@ -332,27 +358,29 @@ func (a *App) queueMail(kind mailKind, t Test, reasons []string, base *Baseline,
 	a.addEvent(string(kind), label+outcome+detail)
 }
 
-// outboxHas tells whether this mail is still waiting; id 0 asks about any mail.
+// outboxHas tells whether this mail is still waiting.
 func (a *App) outboxHas(id int64) bool {
 	var n int
-	a.db.QueryRow("SELECT COUNT(*) FROM outbox WHERE ?1=0 OR id=?1", id).Scan(&n)
+	a.db.QueryRow("SELECT COUNT(*) FROM outbox WHERE id=?", id).Scan(&n)
 	return n > 0
 }
 
 const (
 	mailRetry   = time.Minute // after a network error: the connection may be back any moment
-	mailRefused = time.Hour   // after the server said no (wrong password, unknown address): asking every minute gets the account blocked
+	mailRefused = time.Hour   // after the server said no (wrong password, unknown address), or took a mail without an answer: asking every minute gets the account blocked, or fills the mailbox
 )
 
 // flushOutbox retries queued mail; unless forced it waits mailRetry, or mailRefused, after the last try.
-func (a *App) flushOutbox(force bool) {
+// A mail that was itself refused or left unanswered is on hold for mailRefused, forced or not.
+// It returns false when mail cannot leave now: it is too early to try, or the connection or the login failed.
+func (a *App) flushOutbox(force bool) bool {
 	if !force && time.Now().Before(a.nextFlush) {
-		return
+		return false
 	}
 	a.nextFlush = time.Now().Add(mailRetry)
 	rows, err := a.db.Query("SELECT id,subject,text,html,COALESCE(msg_id,''),COALESCE(thread_id,'') FROM outbox ORDER BY id")
 	if err != nil {
-		return
+		return false
 	}
 	type item struct {
 		id                            int64
@@ -371,22 +399,36 @@ func (a *App) flushOutbox(force bool) {
 			a.unqueue(it.id)
 			continue
 		}
+		if time.Now().Before(a.hold[it.id]) {
+			continue
+		}
 		if err := a.sendMail(it.subject, it.text, it.htm, it.msg, it.root); err != nil {
-			var said *textproto.Error // the server's own answer, 5xx = a permanent no
-			if errors.As(err, &said) && said.Code >= 500 {
-				a.nextFlush = time.Now().Add(mailRefused)
-			}
 			a.log.Warn("sending mail failed, will retry", "err", err)
-			return
+			later, refused := time.Now().Add(mailRefused), errors.Is(err, errMailRefused)
+			if refused || errors.Is(err, errNoAnswer) {
+				if a.hold == nil {
+					a.hold = map[int64]time.Time{}
+				}
+				a.hold[it.id] = later
+			}
+			if refused {
+				continue
+			}
+			if permanent(err) || errors.Is(err, errNoAnswer) { // no use, or too slow, for the others as well
+				a.nextFlush = later
+			}
+			return false
 		}
 		a.unqueue(it.id)
 		a.log.Info("mail sent", "subject", it.subject)
 	}
+	return true
 }
 
 // unqueue takes a delivered mail out of the outbox. If that fails (a full disk), the mail is remembered
 // so that it is not sent again.
 func (a *App) unqueue(id int64) {
+	delete(a.hold, id)
 	if _, err := a.db.Exec("DELETE FROM outbox WHERE id=?", id); err != nil {
 		a.log.Error("remove sent mail from the outbox", "err", err)
 		if a.delivered == nil {
