@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -628,6 +629,37 @@ func TestDashboardURLIsValidated(t *testing.T) {
 		t.Setenv("DASHBOARD_URL", in)
 		if got := loadConfig().DashboardURL; got != want {
 			t.Errorf("DASHBOARD_URL=%q gave %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Emails are plain black on white: greys only, nothing below 13px, no tracked capitals, one bold figure.
+func TestMailIsNeutral(t *testing.T) {
+	a := newTestApp(t)
+	seed(a, 10)
+	a.saveTest(Test{TS: time.Now().Unix() + 1, OK: 0, Err: "timeout"})
+	a.saveTest(Test{TS: time.Now().Unix() + 2, OK: 1, Down: f(40), Up: f(30), Ping: f(25), Flag: "anomaly"})
+	for _, kind := range []mailKind{kindAlert, kindReminder, kindRecovery, kindTest} {
+		_, text, body := a.buildMail(kind, Test{TS: time.Now().Unix(), OK: 1, Down: f(40), Up: f(30), Ping: f(25)}, []string{"Download <low>"}, a.baseline(), 1)
+		for _, m := range regexp.MustCompile(`#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})\b`).FindAllStringSubmatch(body, -1) {
+			if m[1] != m[2] || m[2] != m[3] {
+				t.Errorf("%s: %s is a colour", kind, m[0])
+			}
+		}
+		for _, m := range regexp.MustCompile(`font-size:(\d+)px`).FindAllStringSubmatch(body, -1) {
+			if n, _ := strconv.Atoi(m[1]); n < 13 {
+				t.Errorf("%s: text at %dpx", kind, n)
+			}
+		}
+		title := mailTitles[kind]
+		if up := strings.ToUpper(title); strings.Contains(body, up) || strings.Contains(text, up) || strings.Contains(body, "letter-spacing") {
+			t.Errorf("%s: the title is in tracked capitals", kind)
+		}
+		if n := strings.Count(body, "font-weight:600") + strings.Count(body, "font-weight:700"); n != 1 {
+			t.Errorf("%s: %d bold pieces, want one", kind, n)
+		}
+		if !strings.Contains(body, title) || !strings.Contains(body, "Download &lt;low&gt;") {
+			t.Errorf("%s: title or escaped reason missing", kind)
 		}
 	}
 }

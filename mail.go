@@ -38,10 +38,6 @@ var mailTitles = map[mailKind]string{
 	kindTest:     "Alert email test",
 }
 
-var mailColors = map[mailKind]string{
-	kindAlert: "#d64545", kindReminder: "#d98a1c", kindRecovery: "#2f9e63", kindTest: "#4a6fd6",
-}
-
 func fmtT(ts int64) string { return time.Unix(ts, 0).Format("02 Jan 15:04") }
 
 func fmtDur(d time.Duration) string {
@@ -75,7 +71,6 @@ func (a *App) buildMail(kind mailKind, t Test, reasons []string, base *Baseline,
 		head = fmt.Sprintf("↓ %.0f / ↑ %.0f Mbps, ping %.0f ms", *t.Down, *t.Up, *t.Ping)
 	}
 	title := mailTitles[kind]
-	color := mailColors[kind]
 	subject = fmt.Sprintf("[Speedtest] %s: %s", title, head)
 
 	var bd, bu, bp *float64
@@ -99,7 +94,7 @@ func (a *App) buildMail(kind mailKind, t Test, reasons []string, base *Baseline,
 
 	// ---- plain text
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n%s\n\n", strings.ToUpper(title), head)
+	fmt.Fprintf(&b, "%s\n%s\n\n", title, head)
 	if len(reasons) > 0 {
 		b.WriteString("Problem:\n")
 		for _, r := range reasons {
@@ -132,31 +127,40 @@ func (a *App) buildMail(kind mailKind, t Test, reasons []string, base *Baseline,
 	fmt.Fprintf(&b, "\nDashboard: %s%s\n", dash, note)
 	text = b.String()
 
-	// ---- HTML
+	// ---- HTML: black on white, no colour, one bold figure. Mail is mostly read in light mode.
 	e := html.EscapeString
-	const td = "padding:6px 10px;border-bottom:1px solid #e7e9ee;"
+	const (
+		td    = "padding:6px 10px 6px 0;border-bottom:1px solid #dddddd;"
+		small = "font-size:13px;color:#555555;"
+	)
 	var h strings.Builder
-	fmt.Fprintf(&h, `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;color:#1c2128">`+
-		`<div style="border-left:5px solid %s;padding:6px 14px;margin-bottom:14px">`+
-		`<div style="font-size:12px;letter-spacing:.08em;color:%s;font-weight:700">%s</div>`+
-		`<div style="font-size:22px;font-weight:600;margin-top:2px">%s</div></div>`, color, color, e(strings.ToUpper(title)), e(head))
+	h.WriteString(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>` +
+		`<body style="margin:0;padding:24px;background:#ffffff"><div style="max-width:560px;color:#111111;` +
+		`font:15px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif">`)
+	fmt.Fprintf(&h, `<p style="margin:0 0 4px;%s">%s</p><p style="margin:0 0 16px;font-size:24px;line-height:1.3;font-weight:600">%s</p>`, small, e(title), e(head))
 	if len(reasons) > 0 {
-		h.WriteString(`<ul style="padding-left:20px;margin:0 0 12px">`)
+		h.WriteString(`<ul style="padding-left:20px;margin:0 0 16px">`)
 		for _, r := range reasons {
 			h.WriteString("<li>" + e(r) + "</li>")
 		}
 		h.WriteString("</ul>")
 	}
 	if sinceLine != "" {
-		h.WriteString("<p>" + e(sinceLine) + "</p>")
+		h.WriteString(`<p style="margin:0 0 16px">` + e(sinceLine) + "</p>")
 	}
 	if confirmLine != "" {
-		h.WriteString(`<p style="color:#6b7280;font-size:13px">` + e(confirmLine) + "</p>")
+		h.WriteString(`<p style="margin:0 0 16px;` + small + `">` + e(confirmLine) + "</p>")
 	}
-	fmt.Fprintf(&h, `<table style="border-collapse:collapse;width:100%%;font-size:14px;margin-bottom:6px">`+
-		`<tr style="color:#6b7280;text-align:left"><th style="%s"></th><th style="%s">Now</th><th style="%s">Normal (median)</th></tr>`, td, td, td)
+	table := func(heads ...string) {
+		h.WriteString(`<table style="border-collapse:collapse;width:100%;font-size:15px;margin:0 0 8px"><tr>`)
+		for _, c := range heads {
+			fmt.Fprintf(&h, `<th style="%s%sfont-weight:400;text-align:left">%s</th>`, td, small, c)
+		}
+		h.WriteString("</tr>")
+	}
+	table("", "Now", "Normal (median)")
 	for _, r := range rows {
-		fmt.Fprintf(&h, `<tr><td style="%s">%s</td><td style="%sfont-weight:600">%s</td><td style="%scolor:#6b7280">%s</td></tr>`,
+		fmt.Fprintf(&h, `<tr><td style="%s">%s</td><td style="%s">%s</td><td style="%scolor:#555555">%s</td></tr>`,
 			td, r.label, td, e(r.now), td, e(r.norm))
 	}
 	meta := fmt.Sprintf("Plan %.0f Mbps", a.cfg.Plan)
@@ -166,24 +170,17 @@ func (a *App) buildMail(kind mailKind, t Test, reasons []string, base *Baseline,
 	if t.ISP != "" {
 		meta += " · " + t.ISP
 	}
-	fmt.Fprintf(&h, `</table><div style="font-size:13px;color:#6b7280;margin-bottom:16px">%s</div>`, e(meta))
-	fmt.Fprintf(&h, `<div style="font-weight:600;margin-bottom:4px">Last 10 tests (Mbps)</div>`+
-		`<table style="border-collapse:collapse;width:100%%;font-size:13px"><tr style="color:#6b7280;text-align:left">`+
-		`<th style="%s">Time</th><th style="%s">Down</th><th style="%s">Up</th><th style="%s">Ping</th></tr>`, td, td, td, td)
+	fmt.Fprintf(&h, `</table><p style="margin:0 0 24px;%s">%s</p><p style="margin:0 0 4px">Last 10 tests (Mbps)</p>`, small, e(meta))
+	table("Time", "Down", "Up", "Ping", "")
 	for _, r := range recent {
 		if r.OK == 1 && r.Down != nil {
-			st := ""
-			if r.Flag == "anomaly" {
-				st = "color:#d64545;font-weight:600;"
-			}
-			fmt.Fprintf(&h, `<tr style="%s"><td style="%s">%s</td><td style="%s">%.0f</td><td style="%s">%.0f</td><td style="%s">%.0f ms</td></tr>`,
-				st, td, fmtT(r.TS), td, *r.Down, td, *r.Up, td, *r.Ping)
+			fmt.Fprintf(&h, `<tr><td style="%swhite-space:nowrap">%s</td><td style="%s">%.0f</td><td style="%s">%.0f</td><td style="%s">%.0f ms</td><td style="%s%s">%s</td></tr>`,
+				td, fmtT(r.TS), td, *r.Down, td, *r.Up, td, *r.Ping, td, small, e(r.Flag))
 		} else {
-			fmt.Fprintf(&h, `<tr style="color:#d64545;font-weight:600"><td style="%s">%s</td><td style="%s" colspan="3">failed: %s</td></tr>`,
-				td, fmtT(r.TS), td, e(r.Err))
+			fmt.Fprintf(&h, `<tr><td style="%swhite-space:nowrap">%s</td><td style="%soverflow-wrap:anywhere" colspan="4">failed: %s</td></tr>`, td, fmtT(r.TS), td, e(r.Err))
 		}
 	}
-	fmt.Fprintf(&h, `</table><p style="margin-top:16px"><a href="%s" style="color:#4a6fd6">Open dashboard</a>%s</p></div>`, e(dash), e(note))
+	fmt.Fprintf(&h, `</table><p style="margin:16px 0 0"><a href="%s" style="color:#111111">Open dashboard</a>%s</p></div></body></html>`, e(dash), e(note))
 	return subject, text, h.String()
 }
 
