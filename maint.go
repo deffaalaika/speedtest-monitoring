@@ -21,7 +21,7 @@ type Maint struct {
 	Note   string `json:"note"`
 	Closed bool   `json:"closed"` // ended early: a healthy test showed up in the grace period
 	Label  string `json:"label"`  // window in this machine's local time, e.g. "Thu 17 Dec 01:00\u201305:00 WIB"
-	EndHM  string `json:"end_hm"` // end time only, local
+	EndHM  string `json:"end_hm"` // end time, local, with its date when that is a day or more away
 }
 
 // maintPhase is "active" between Start and End, "grace" for maintGrace after End, else "".
@@ -61,7 +61,7 @@ func (a *App) listMaint(since int64) []Maint {
 		var c int
 		if rows.Scan(&m.ID, &m.Start, &m.End, &m.Note, &c) == nil {
 			m.Closed = c == 1
-			m.Label, m.EndHM = fmtWindow(m), time.Unix(m.End, 0).Format("15:04")
+			m.Label, m.EndHM = fmtWindow(m), fmtEnd(m.End, time.Now())
 			out = append(out, m)
 		}
 	}
@@ -126,7 +126,7 @@ func (a *App) delMaint(id int64) bool {
 func (a *App) maintNotice(now time.Time) string {
 	switch m, phase := a.maintAt(now.Unix()); phase {
 	case "active":
-		return "Maintenance until " + time.Unix(m.End, 0).Format("15:04")
+		return "Maintenance until " + fmtEnd(m.End, now)
 	case "grace":
 		return "Maintenance over, still watching"
 	}
@@ -138,9 +138,19 @@ func (a *App) maintNotice(now time.Time) string {
 	return ""
 }
 
+// fmtEnd is an end time as seen from another moment: within a day the clock time is enough (23:00–05:00
+// ends the next morning), and anything further away needs its date.
+func fmtEnd(end int64, from time.Time) string {
+	e := time.Unix(end, 0)
+	if e.Sub(from) >= 24*time.Hour {
+		return e.Format("Mon 2 Jan 15:04")
+	}
+	return e.Format("15:04")
+}
+
 func fmtWindow(m Maint) string {
-	s, e := time.Unix(m.Start, 0), time.Unix(m.End, 0)
-	return s.Format("Mon 2 Jan 15:04") + "–" + e.Format("15:04 MST")
+	s := time.Unix(m.Start, 0)
+	return s.Format("Mon 2 Jan 15:04") + "–" + fmtEnd(m.End, s) + time.Unix(m.End, 0).Format(" MST")
 }
 
 const maintUsage = `usage: speedtest-monitoring maint list

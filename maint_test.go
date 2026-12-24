@@ -189,3 +189,37 @@ func TestHealthyTestEndsEveryWindowInGrace(t *testing.T) {
 		t.Errorf("the next window was closed too: %+v", m)
 	}
 }
+
+func TestWindowLongerThanADayNamesItsLastDay(t *testing.T) {
+	a := newTestApp(t)
+	at := func(s string) time.Time {
+		t.Helper()
+		x, err := time.ParseInLocation("2006-01-02 15:04", s, time.Local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	start, end := at("2027-03-06 23:00"), at("2027-03-08 05:00") // Saturday to Monday
+	id, _ := a.addMaint(start.Unix(), end.Unix(), "")
+	zone := end.Format(" MST")
+	for now, want := range map[string]string{
+		"2027-03-06 08:00": "Maintenance Sat 6 Mar 23:00–Mon 8 Mar 05:00" + zone,
+		"2027-03-07 01:00": "Maintenance until Mon 8 Mar 05:00",
+		"2027-03-07 20:00": "Maintenance until 05:00", // the next morning
+	} {
+		if got := a.maintNotice(at(now)); got != want {
+			t.Errorf("%s: %q, want %q", now, got, want)
+		}
+	}
+	a.delMaint(id)
+	a.addMaint(start.Unix(), at("2027-03-07 05:00").Unix(), "") // one night needs no second date
+	if got, want := a.maintNotice(at("2027-03-06 08:00")), "Maintenance Sat 6 Mar 23:00–05:00"+zone; got != want {
+		t.Errorf("one night: %q, want %q", got, want)
+	}
+
+	a.addMaint(time.Now().Add(-time.Hour).Unix(), time.Now().Add(48*time.Hour).Unix(), "")
+	if m, _ := a.maintAt(time.Now().Unix()); m == nil || m.EndHM != time.Unix(m.End, 0).Format("Mon 2 Jan 15:04") {
+		t.Errorf("the banner does not name the last day: %+v", m)
+	}
+}
