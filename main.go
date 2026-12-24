@@ -49,7 +49,7 @@ func main() {
 		case "test-mail", "--test-mail": // send a sample alert to check SMTP settings
 			a.testMail(ctx)
 		default:
-			fmt.Fprintln(os.Stderr, "usage: speedtest-monitoring [once | maint | test-mail | version]")
+			fmt.Fprintln(os.Stderr, "usage: speedtest-monitoring [once | once-cf | maint | test-mail | version]")
 			os.Exit(2)
 		}
 		return

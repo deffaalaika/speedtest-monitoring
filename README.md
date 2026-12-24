@@ -66,7 +66,7 @@ cd speedtest-monitoring     # the folder the monitor runs in: .env and data/ are
 ./speedtest-monitoring maint rm <id>
 ```
 
-Times are local to the machine. During a window tests keep running (the numbers are useful evidence) but they are flagged `maint`: no retest, no alert, reminder or recovery email, and they stay out of the baseline. The dashboard shows a banner before and during the window, shades it on the charts, and `/api/summary` carries a `notice` line. If the maintenance overruns, bad tests in the 30 minutes after the end are still treated as maintenance; a healthy test in that grace period closes the window early, and after it normal alerting resumes.
+Times are local to the machine. During a window tests keep running (the numbers are useful evidence) but they are flagged `maint`: no retest, no alert or reminder email, and they stay out of the baseline. If an alert was already open when the window began, a healthy test still closes it and sends the recovery email. The dashboard shows a banner before and during the window, shades it on the charts, and `/api/summary` carries a `notice` line. If the maintenance overruns, bad tests in the 30 minutes after the end are still treated as maintenance; a healthy test in that grace period closes the window early, and after it normal alerting resumes.
 
 ## Quick start
 
@@ -163,7 +163,10 @@ Then allow the hostname in `.env` (the app rejects unknown `Host` headers, which
 
 ```
 ALLOWED_HOSTS=my-machine,my-machine.your-tailnet.ts.net
+DASHBOARD_URL=http://my-machine/
 ```
+
+`DASHBOARD_URL` is the link in the alert emails. Without it they point at `localhost`, which only opens on the machine that runs the monitor.
 
 Open `http://my-machine` on any device signed in to your tailnet. Traffic is encrypted by WireGuard. Do not set `BIND=0.0.0.0` on an untrusted network.
 
@@ -182,6 +185,7 @@ Everything is an environment variable or a line in `.env`. Real environment vari
 | `DISPLAY_H` | `48` | Default time range when the dashboard is opened for the first time. Afterwards the buttons in the page decide |
 | `PORT`, `BIND` | `8765`, `127.0.0.1` | Dashboard address |
 | `ALLOWED_HOSTS` | none | Extra allowed `Host` headers (comma separated) |
+| `DASHBOARD_URL` | `http://localhost:PORT` | Link to the dashboard in emails: a full `http` or `https` address without a user name |
 | `MIN_DOWN`, `MIN_UP` | `100` | Hard floors in Mbps |
 | `DROP_RATIO` | `0.5` | Fraction below the median that counts as a drop |
 | `PING_MAX` | `150` | Ping ceiling in ms |
@@ -211,6 +215,8 @@ How the monitor copes:
 ```
 speedtest-monitoring              run the monitor and dashboard
 speedtest-monitoring once         run one test, print the JSON result, store nothing
+speedtest-monitoring once-cf      the same with the built-in Cloudflare test
+speedtest-monitoring maint        add, list and remove planned maintenance windows
 speedtest-monitoring test-mail    send a sample alert + recovery pair to verify SMTP and threading
 speedtest-monitoring version
 ```
@@ -247,6 +253,8 @@ config.go      env / .env loading
 app.go         scheduler, retest logic, alert state machine
 anomaly.go     the detection rules (pure function, unit tested)
 speedtest.go   runs the Ookla CLI and parses its JSON
+cftest.go      built-in Cloudflare speed test (retests, and when Ookla refuses)
+maint.go       planned maintenance windows and their command line
 mail.go        email rendering and SMTP delivery, with an outbox for retries
 db.go          SQLite storage and the baseline calculation
 server.go      HTTP server and JSON API
