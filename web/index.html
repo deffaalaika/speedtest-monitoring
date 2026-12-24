@@ -284,7 +284,8 @@ async function load() {
 
 // Maintenance windows come from the ISP and are entered with the maint CLI. Times shown are local.
 function maintNow() {
-  return (D.maint || []).find(m => !m.closed && D.now >= m.start && D.now < m.end + D.grace);
+  const on = (D.maint || []).filter(m => !m.closed && D.now >= m.start && D.now < m.end + D.grace);
+  return on.sort((a, b) => b.end - a.end)[0];   // the one that ends last, so a running one wins over one in grace
 }
 function maintBanner() {
   const el = $('#mnt'), m = maintNow();

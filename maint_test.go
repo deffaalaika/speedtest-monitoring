@@ -137,3 +137,55 @@ func TestMaintGate(t *testing.T) {
 		t.Fatal("label and end_hm must be filled for the page")
 	}
 }
+
+// The ISP extends the maintenance and a second window is added: the page and the tests follow the one
+// that runs longest, and the first one is not "over" while the second is still running.
+func TestOverlappingWindows(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	add := func(from, to time.Duration) {
+		t.Helper()
+		if _, err := a.addMaint(now.Add(from).Unix(), now.Add(to).Unix(), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(-4*time.Hour, -10*time.Minute) // announced
+	add(-3*time.Hour, 2*time.Hour)     // extended
+	want := "Maintenance until " + now.Add(2*time.Hour).Format("15:04")
+	for _, at := range []time.Duration{0, -time.Hour} { // the first one is over, and both are running
+		if got := a.maintNotice(now.Add(at)); got != want {
+			t.Errorf("notice at %v = %q, want %q", at, got, want)
+		}
+	}
+	good := Test{TS: now.Unix(), OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
+	if !a.maintGate(context.Background(), &good, nil) || good.Flag != "maint" {
+		t.Errorf("a test inside the second window has flag %q, want maint", good.Flag)
+	}
+	over := func() (n int) {
+		a.db.QueryRow("SELECT COUNT(*) FROM events WHERE msg LIKE 'Maintenance over%'").Scan(&n)
+		return
+	}
+	if over() != 0 {
+		t.Error("the first window was reported as over while the second one is running")
+	}
+}
+
+// A healthy test ends the maintenance, also when two windows ended shortly after each other: the next
+// bad test is a real one.
+func TestHealthyTestEndsEveryWindowInGrace(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	a.addMaint(now.Add(-4*time.Hour).Unix(), now.Add(-15*time.Minute).Unix(), "")
+	a.addMaint(now.Add(-3*time.Hour).Unix(), now.Add(-10*time.Minute).Unix(), "")
+	later, _ := a.addMaint(now.Add(time.Hour).Unix(), now.Add(2*time.Hour).Unix(), "")
+	good := Test{TS: now.Unix(), OK: 1, Down: f(265), Up: f(280), Ping: f(5)}
+	if a.maintGate(context.Background(), &good, nil) {
+		t.Fatal("a healthy test in grace must be handled normally")
+	}
+	if m, phase := a.maintAt(now.Unix() + 60); m != nil {
+		t.Errorf("window %d is still in %s after a healthy test", m.ID, phase)
+	}
+	if m, _ := a.maintAt(now.Add(90 * time.Minute).Unix()); m == nil || m.ID != later {
+		t.Errorf("the next window was closed too: %+v", m)
+	}
+}
