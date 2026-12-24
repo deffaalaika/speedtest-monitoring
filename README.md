@@ -221,7 +221,7 @@ The dashboard is a thin client over a small JSON API.
 
 | Endpoint | Returns |
 |----------|---------|
-| `GET /api/data?hours=48` | Rows for the chosen range, baseline, stats, schedule state. `hours` is clamped to 1 h .. `STORE_DAYS`, default `DISPLAY_H` |
+| `GET /api/data?hours=48` | Rows for the chosen range, baseline, stats, schedule state, plus the latest test and latest successful one whatever the range (`last`, `last_ok`, `stale`). `hours` is clamped to 1 h .. `STORE_DAYS`, default `DISPLAY_H` |
 | `GET /api/tests?limit=15&offset=0` | History (limit is at most 100). Optional: `hours=` range, `status=issues\|failed`, `sort=newest\|oldest\|down\|up\|ping` |
 | `GET /api/events?limit=10&offset=0` | Alert and anomaly log. Optional: `hours=`, `sort=newest\|oldest` |
 | `GET /api/summary` | A compact status card for a dashboard hub: `status` (`idle`, `ok`, `warn`, `alert`), the latest good download, upload and ping, and the last 24 hours of download speeds as `series` (`null` for failed tests) |
@@ -237,7 +237,7 @@ Everything is in `data/speedtest.db` (SQLite, WAL mode). Back it up by copying t
 ## Development
 
 ```bash
-make test        # go vet + unit tests
+make test        # go vet + unit tests; the page script tests also run if Node.js is installed
 make run
 ```
 

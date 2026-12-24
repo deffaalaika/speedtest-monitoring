@@ -57,6 +57,7 @@ func (a *App) apiData(window time.Duration) map[string]any {
 		}
 	}
 	st := a.status()
+	last, good, stale := a.latest()
 	unix := func(t time.Time) float64 {
 		if t.IsZero() {
 			return 0
@@ -76,6 +77,9 @@ func (a *App) apiData(window time.Duration) map[string]any {
 		"baseline":  a.baseline(),
 		"maint":     a.listMaint(time.Now().Add(-window).Unix()),
 		"grace":     maintGrace.Seconds(),
+		"last":      last, // the latest test and the latest good one, also when they are older than the range
+		"last_ok":   good,
+		"stale":     stale,
 		"rows":      rows,
 		"stats":     map[string]*stat{"down": statOf(d), "up": statOf(u), "ping": statOf(p)},
 		"ok_count":  len(d),
@@ -83,10 +87,26 @@ func (a *App) apiData(window time.Duration) map[string]any {
 	}
 }
 
+// latest returns the newest test, the newest successful one (nil when there is none among the last 48),
+// and whether the newest is stale: older than two intervals plus two hours. That leaves room for a
+// rate-limit rest; past it the scheduler is stuck or was off, even though the process answers.
+func (a *App) latest() (last, good *Test, stale bool) {
+	recent := a.recentTests(48) // oldest first; also covers a monitor that was off for a day
+	for i := len(recent) - 1; i >= 0 && good == nil; i-- {
+		if recent[i].OK == 1 && recent[i].Down != nil {
+			good = &recent[i]
+		}
+	}
+	if n := len(recent); n > 0 {
+		last = &recent[n-1]
+		stale = time.Since(time.Unix(last.TS, 0)) > 2*a.cfg.Interval+2*time.Hour
+	}
+	return last, good, stale
+}
+
 // apiSummary is the small status card a dashboard hub (such as homelab) shows for this app.
 // status is idle (no tests yet), ok, warn (the latest test failed, looks suspicious, or is stale) or
-// alert (a confirmed anomaly is active). Stale means older than two intervals plus two hours, which
-// leaves room for a rate-limit rest; past that the scheduler is stuck even though the process answers. The numbers come from the latest successful test, and series
+// alert (a confirmed anomaly is active). The numbers come from the latest successful test, and series
 // holds the download speeds of the last 24 hours, oldest first, with null for failed tests.
 func (a *App) apiSummary() map[string]any {
 	rows := a.testsSince(time.Now().Add(-24 * time.Hour))
@@ -95,18 +115,10 @@ func (a *App) apiSummary() map[string]any {
 		series = append(series, r.Down)
 	}
 
-	recent := a.recentTests(48) // oldest first; also covers a monitor that was off for a day
-	var good *Test
-	for i := len(recent) - 1; i >= 0 && good == nil; i-- {
-		if recent[i].OK == 1 && recent[i].Down != nil {
-			good = &recent[i]
-		}
-	}
+	last, good, stale := a.latest()
 	status, updated := "idle", int64(0)
-	if n := len(recent); n > 0 {
-		last := recent[n-1]
+	if last != nil {
 		status, updated = "ok", last.TS
-		stale := time.Since(time.Unix(last.TS, 0)) > 2*a.cfg.Interval+2*time.Hour
 		if (last.Flag != "maint" && (last.OK == 0 || last.Flag != "")) || stale {
 			status = "warn"
 		}

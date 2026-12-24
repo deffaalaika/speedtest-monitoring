@@ -558,3 +558,36 @@ func TestPageVarsAreDefined(t *testing.T) {
 		}
 	}
 }
+
+// The page header is about now: it needs the latest tests also when the chosen range has none.
+func TestDataCarriesTheLatestTestsForAnyRange(t *testing.T) {
+	a := newTestApp(t)
+	get := func() (d struct {
+		Rows   []Test `json:"rows"`
+		Last   *Test  `json:"last"`
+		LastOK *Test  `json:"last_ok"`
+		Stale  bool   `json:"stale"`
+	}) {
+		req := httptest.NewRequest(http.MethodGet, "/api/data?hours=6", nil)
+		req.Host = "localhost"
+		rec := httptest.NewRecorder()
+		a.handler().ServeHTTP(rec, req)
+		if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	if d := get(); d.Last != nil || d.LastOK != nil || d.Stale {
+		t.Fatalf("empty database: %+v", d)
+	}
+	old := time.Now().Add(-9 * time.Hour).Unix()
+	a.saveTest(Test{TS: old, OK: 1, Down: f(265), Up: f(280), Ping: f(5)})
+	a.saveTest(Test{TS: old + 1800, OK: 0, Err: "timeout"})
+	d := get()
+	if len(d.Rows) != 0 || !d.Stale {
+		t.Fatalf("rows=%d stale=%v, want no rows and stale", len(d.Rows), d.Stale)
+	}
+	if d.Last == nil || d.Last.TS != old+1800 || d.LastOK == nil || d.LastOK.TS != old {
+		t.Fatalf("last=%+v last_ok=%+v", d.Last, d.LastOK)
+	}
+}

@@ -1,0 +1,55 @@
+// Runs the page's own script against a pretend browser: node --test web/
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import vm from 'node:vm'
+
+const script = fs.readFileSync(new URL('./index.html', import.meta.url), 'utf8').match(/<script>\n([\s\S]*?)<\/script>/)[1]
+
+// page() starts the script. answer(url) returns what the server says: {status, body, wait: a promise to wait for}.
+// drawn collects the dots on the charts as {canvas, x, y, r}.
+function page(answer) {
+  const els = {}, drawn = [], asked = []
+  const el = id => els[id] ??= {
+    id, style: {}, dataset: { h: '300' }, value: '', textContent: '', innerHTML: '', className: '', clientWidth: 350, clientHeight: 300, firstChild: { nodeValue: '–' },
+    classList: { add(c) { els[id].className += ' ' + c } }, addEventListener() {}, querySelectorAll: () => [], getBoundingClientRect: () => ({ left: 0, top: 0, width: 350 }),
+    getContext: () => new Proxy({}, { get: (o, k) => k === 'measureText' ? () => ({ width: 40 }) : k === 'arc' ? (x, y, r) => drawn.push({ canvas: id, x, y, r }) : o[k] ?? (() => {}) }),
+  }
+  const ctx = vm.createContext({
+    console, Date, Math, URLSearchParams, Promise, clearTimeout() {}, setTimeout: () => 0, setInterval: () => 0, addEventListener() {}, matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ getPropertyValue: () => '#fff' }), localStorage: { getItem: () => null, setItem() {} },
+    document: { querySelector: el, documentElement: {} },
+    fetch: async url => { asked.push(url); const a = answer(url); await a.wait; return { ok: (a.status ?? 200) < 400, status: a.status ?? 200, json: async () => { if (typeof a.body === 'string') throw new SyntaxError('not JSON'); return a.body } } },
+  })
+  ctx.window = ctx
+  vm.runInContext(script, ctx)
+  return { el, drawn, asked, run: code => vm.runInContext(code, ctx), settle: () => new Promise(r => setTimeout(r, 20)) }
+}
+
+const now = Date.now() / 1000
+const good = (ts, down = 265) => ({ ts, ok: 1, down, up: 280, ping: 5, flag: '', server: 's', err: '' })
+const failed = ts => ({ ts, ok: 0, down: null, up: null, ping: null, flag: '', server: '', err: 'timeout' })
+// data is what GET api/data answers for these tests and this range.
+function data(rows, hours = 48, more = {}) {
+  const inRange = rows.filter(r => r.ts >= now - hours * 3600), last = rows.at(-1) ?? null
+  return { now, plan: 300, interval: 1800, retention: hours * 3600, store: 720 * 3600, running: false, next_run: now + 900, retest_at: 0, alert: '', baseline: null, maint: [], grace: 1800,
+    last, last_ok: rows.findLast(r => r.ok) ?? null, stale: !!last && last.ts < now - 3 * 3600, rows: inRange, stats: {}, ok_count: inRange.filter(r => r.ok).length, total: inRange.length, ...more }
+}
+const list = { total: 0, rows: [] }
+
+test('the header is about the latest tests, not about the chosen range', async () => {
+  const yesterday = now - 30 * 3600
+  const p = page(url => ({ body: url.startsWith('api/data') ? data([good(yesterday)], 6) : list }))
+  await p.settle()
+  assert.match(p.el('#state').textContent, /^No test since /)
+  assert.match(p.el('#dot').className, /warn/)
+  assert.match(p.el('#sPing').textContent, /test \d+ [A-Z][a-z]{2} \d\d:\d\d$/) // with its date
+  assert.equal(p.el('#vDown').firstChild.nodeValue, '265')
+})
+
+test('no figures are left standing when nothing succeeded lately', async () => {
+  const p = page(url => ({ body: url.startsWith('api/data') ? data([failed(now - 60)], 6) : list }))
+  p.el('#vDown').firstChild.nodeValue = '265' // from an earlier answer
+  await p.settle()
+  assert.equal(p.el('#vDown').firstChild.nodeValue, '–')
+})
