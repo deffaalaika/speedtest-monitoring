@@ -1,0 +1,79 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// loadEnvFile runs loadConfig on a .env with this content, without any variable from the real environment.
+func loadEnvFile(t *testing.T, content string) Config {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "env")
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range regexp.MustCompile(`(?m)^([A-Z_]+)=`).FindAllStringSubmatch(content, -1) {
+		t.Setenv(m[1], "") // restores the old value after the test
+		os.Unsetenv(m[1])
+	}
+	t.Setenv("ENV_FILE", p)
+	return loadConfig()
+}
+
+// Every setting in .env.example can be changed in place, with the comment after it left as it is.
+func TestEnvExampleCommentsAreNotPartOfTheValue(t *testing.T) {
+	raw, err := os.ReadFile(".env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := regexp.MustCompile(`(?m)^# ([A-Z_]+=)`).ReplaceAllString(string(raw), "$1") // turn every setting on
+	for _, r := range [][2]string{
+		{"SMTP_PORT=465", "SMTP_PORT=587"}, {"INTERVAL_MIN=30", "INTERVAL_MIN=15"}, {"STORE_DAYS=30", "STORE_DAYS=90"},
+		{"DISPLAY_H=48", "DISPLAY_H=24"}, {"MIN_DOWN=100", "MIN_DOWN=50"}, {"DROP_RATIO=0.5", "DROP_RATIO=0.3"},
+		{"PING_MAX=150", "PING_MAX=80"}, {"RETEST_DELAY=120", "RETEST_DELAY=60"}, {"COOLDOWN_MIN=60", "COOLDOWN_MIN=30"},
+		{"REMINDER_H=6", "REMINDER_H=2"},
+	} {
+		if !strings.Contains(s, "\n"+r[0]) {
+			t.Fatalf(".env.example has no %s", r[0])
+		}
+		s = strings.Replace(s, "\n"+r[0], "\n"+r[1], 1)
+	}
+	c := loadEnvFile(t, s)
+	for _, x := range []struct {
+		name      string
+		got, want any
+	}{
+		{"SMTP_PORT", c.SMTPPort, 587}, {"INTERVAL_MIN", c.Interval, 15 * time.Minute}, {"STORE_DAYS", c.Store, 90 * 24 * time.Hour},
+		{"DISPLAY_H", c.Display, 24 * time.Hour}, {"MIN_DOWN", c.MinDown, 50.0}, {"DROP_RATIO", c.DropRatio, 0.3},
+		{"PING_MAX", c.PingMax, 80.0}, {"RETEST_DELAY", c.RetestDelay, time.Minute}, {"COOLDOWN_MIN", c.Cooldown, 30 * time.Minute},
+		{"REMINDER_H", c.Reminder, 2 * time.Hour}, {"BIND", c.Bind, "127.0.0.1"},
+		{"ALLOWED_HOSTS", len(c.AllowedHosts) == 4 && c.AllowedHosts["my-mac.tailnet-name.ts.net"], true},
+	} {
+		if x.got != x.want {
+			t.Errorf("%s = %v, want %v", x.name, x.got, x.want)
+		}
+	}
+}
+
+func TestEnvValue(t *testing.T) {
+	for in, want := range map[string]string{
+		"30":                  "30",
+		" 30   # minutes":     "30",
+		"30\t# minutes":       "30",
+		"   # nothing set":    "",
+		"abcd efgh ijkl mnop": "abcd efgh ijkl mnop",
+		"p#ss":                "p#ss",
+		"#pass":               "#pass",
+		`"a # b"  # quoted`:   "a # b",
+		`'8765'`:              "8765",
+		"a@example.com":       "a@example.com",
+	} {
+		if got := envValue(in); got != want {
+			t.Errorf("envValue(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

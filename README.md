@@ -168,7 +168,7 @@ Open `http://my-machine` on any device signed in to your tailnet. Traffic is enc
 
 ## Configuration
 
-Everything is an environment variable or a line in `.env`. Real environment variables win over `.env`.
+Everything is an environment variable or a line in `.env`. Real environment variables win over `.env`. In `.env`, a `#` after a space starts a comment; put a value that contains one in quotes. A setting that should be a number but is not keeps its default, and the log says so.
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
