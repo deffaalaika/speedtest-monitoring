@@ -14,7 +14,8 @@ type App struct {
 	cfg       Config
 	db        *sql.DB
 	log       *slog.Logger
-	lastFlush time.Time
+	nextFlush time.Time      // no mail retry before this
+	delivered map[int64]bool // sent, but the outbox row could not be deleted yet
 
 	mu       sync.Mutex
 	running  bool

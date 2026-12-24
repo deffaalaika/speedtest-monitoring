@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -158,12 +159,20 @@ func (a *App) addEvent(kind, msg string) {
 	a.db.Exec("INSERT INTO events(ts,kind,msg) VALUES(?,?,?)", time.Now().Unix(), kind, msg)
 }
 
+// outboxKeep is how long a mail waits for a way out. Longer than any usual outage, short enough that
+// fixing a wrong password after a month does not deliver a month of old alerts.
+const outboxKeep = 7 * 24 * time.Hour
+
 func (a *App) prune() {
 	cut := time.Now().Add(-a.cfg.Store).Unix()
 	a.db.Exec("DELETE FROM tests WHERE ts<?", cut)
 	a.db.Exec("DELETE FROM events WHERE ts<?", cut)
 	a.db.Exec("DELETE FROM maintenance WHERE end<?", cut)
-	a.db.Exec("DELETE FROM outbox WHERE created<?", time.Now().Add(-24*time.Hour).Unix())
+	if res, err := a.db.Exec("DELETE FROM outbox WHERE created<?", time.Now().Add(-outboxKeep).Unix()); err == nil {
+		if n, _ := res.RowsAffected(); n > 0 {
+			a.addEvent("undelivered", fmt.Sprintf("%d email(s) could not be sent for 7 days and were dropped", n))
+		}
+	}
 }
 
 func median(v []float64) float64 {
