@@ -1,4 +1,4 @@
-// Runs the page's own script against a pretend browser: node --test web/
+// Runs the page's own script against a pretend browser: node --test web/page.test.mjs
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -52,4 +52,54 @@ test('no figures are left standing when nothing succeeded lately', async () => {
   p.el('#vDown').firstChild.nodeValue = '265' // from an earlier answer
   await p.settle()
   assert.equal(p.el('#vDown').firstChild.nodeValue, '–')
+})
+
+test('a late answer for the previous range is ignored', async () => {
+  let release
+  const slow = new Promise(r => { release = r })
+  const rows = [good(now - 60)]
+  const p = page(url => url.includes('hours=720') ? { body: data(rows, 720), wait: slow } : { body: url.startsWith('api/data') ? data(rows, url.includes('hours=6') ? 6 : 48) : list })
+  await p.settle()
+  p.run('rangeH = 720; load(); rangeH = 6; load()') // 30d is tapped, then 6h before 30d has answered
+  await p.settle()
+  release()
+  await p.settle()
+  assert.equal(p.run('rangeH'), 6)
+  assert.match(p.el('#ttl').textContent, /last 6 h$/)
+})
+
+test('while the monitor is down the page says so and does not ask every second', async () => {
+  let down = false
+  const p = page(url => down ? { status: 502, body: '<h1>down</h1>' } : { body: url.startsWith('api/data') ? data([good(now - 60)], 48, { next_run: now - 1 }) : list })
+  await p.settle()
+  down = true
+  await p.run('load()')
+  assert.equal(p.el('#state').textContent, 'Not responding')
+  assert.match(p.el('#dot').className, /warn/)
+  assert.equal(p.el('#off').style.display, 'block')
+  const before = p.asked.length
+  p.run('if (typeof lastLoad !== "undefined") lastLoad = 0; if (typeof lastTry !== "undefined") lastTry = 0; for (let i = 0; i < 5; i++) tickNext()') // five seconds later
+  assert.equal(p.asked.length, before)
+  assert.equal(p.el('#next').textContent, '')
+  down = false
+  await p.run('load()')
+  assert.equal(p.el('#off').style.display, 'none')
+  assert.equal(p.el('#state').textContent, 'Normal')
+})
+
+test('a late history or event list for the previous range is ignored', async () => {
+  let release
+  const slow = new Promise(r => { release = r })
+  const rows = [good(now - 60)]
+  const event = { total: 1, rows: [{ ts: now - 60, kind: 'blip', msg: 'from the 30 day list' }] }
+  const test = { total: 1, rows: [{ ...good(now - 60), server: 'from the 30 day list' }] }
+  const p = page(url => url.startsWith('api/data') ? { body: data(rows, url.includes('hours=6') ? 6 : 48) }
+    : url.includes('hours=720') ? { body: url.startsWith('api/tests') ? test : event, wait: slow } : { body: list })
+  await p.settle()
+  p.run('rangeH = 720; loadTests(); loadEvents(); rangeH = 6; load()')
+  await p.settle()
+  release()
+  await p.settle()
+  assert.doesNotMatch(p.el('#rows').innerHTML, /30 day list/)
+  assert.doesNotMatch(p.el('#events').innerHTML, /30 day list/)
 })

@@ -247,7 +247,7 @@ const f = (v, d = 0) => v == null ? '–' : v.toFixed(d);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
-let D = null, hoverTs = null, skew = 0, lastLoad = 0, loadTimer = null;
+let D = null, hoverTs = null, skew = 0, lastTry = 0, offline = false, loadTimer = null;
 
 // Range presets in hours. Only those within the server's retention (STORE_DAYS) are shown.
 const PRESETS = [[6, '6h'], [24, '24h'], [48, '48h'], [72, '3d'], [168, '7d'], [336, '14d'], [720, '30d']];
@@ -269,18 +269,26 @@ function buildRange() {
 }
 
 async function load() {
+  const want = rangeH;
+  lastTry = Date.now();
+  let d = null;
   try {
-    const r = await fetch('api/data' + (rangeH ? '?hours=' + rangeH : ''), {cache: 'no-store'});
-    D = await r.json();
+    const r = await fetch('api/data' + (want ? '?hours=' + want : ''), {cache: 'no-store'});
+    if (r.ok) d = await r.json();
+  } catch (e) {}
+  if (want !== rangeH) return;        // another range was chosen meanwhile, and its own request is under way
+  offline = !d;
+  if (d) {
+    D = d;
     rangeH = D.retention / 3600;      // what the server actually served (it clamps to what is stored)
-    skew = D.now - Date.now() / 1000;   // selisih jam server vs HP/browser
-    lastLoad = Date.now();
-    $('#off').style.display = 'none';
-    render();
-  } catch (e) { $('#off').style.display = 'block'; }
+    skew = D.now - Date.now() / 1000;   // server clock minus this device's clock
+  }
   clearTimeout(loadTimer);
-  const busy = D && (D.running || D.retest_at > D.now);
-  loadTimer = setTimeout(load, busy ? 4000 : 20000);   // lebih sering pas tes lagi jalan
+  const busy = !offline && (D.running || D.retest_at > D.now);
+  loadTimer = setTimeout(load, busy ? 4000 : 20000);   // more often while a test is running
+  $('#off').style.display = offline ? 'block' : 'none';
+  if (offline) { $('#dot').className = 'dot warn'; $('#state').textContent = 'Not responding'; $('#next').textContent = ''; }
+  else render();
 }
 
 // Maintenance windows come from the ISP and are entered with the maint CLI. Times shown are local.
@@ -370,6 +378,7 @@ async function loadTests() {
   try {
     const p = pg.t, q = new URLSearchParams({limit: p.size, offset: p.n * p.size, hours: rangeH || '', status: $('#fStatus').value, sort: $('#fSort').value});
     const r = await (await fetch('api/tests?' + q, {cache: 'no-store'})).json();
+    if (q.get('hours') !== String(rangeH || '')) return;   // another range was chosen meanwhile
     const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
     if (p.n > last) { p.n = last; return loadTests(); }   // data terhapus (prune) -> mundur ke halaman valid
     $('#rows').innerHTML = r.rows.map(t => {
@@ -387,6 +396,7 @@ async function loadEvents() {
   try {
     const p = pg.e, q = new URLSearchParams({limit: p.size, offset: p.n * p.size, hours: rangeH || ''});
     const r = await (await fetch('api/events?' + q, {cache: 'no-store'})).json();
+    if (q.get('hours') !== String(rangeH || '')) return;   // another range was chosen meanwhile
     const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
     if (p.n > last) { p.n = last; return loadEvents(); }
     const L = {anomaly:'Anomaly', alert:'Alert', reminder:'Reminder', recovery:'Recovered', blip:'Blip', suppressed:'Held back'};
@@ -398,13 +408,13 @@ async function loadEvents() {
 }
 
 function tickNext() {
-  if (!D) return;
+  if (!D || offline) return;   // load() keeps trying
   const el = $('#next'), now = Date.now() / 1000 + skew;
   if (D.running) { el.textContent = 'test running…'; return; }
   if (D.retest_at > now) { el.textContent = 'confirming · retest in ' + mmss(D.retest_at - now); return; }
   const s = D.next_run - now;
   if (s > 0) el.textContent = 'next test in ' + mmss(s);
-  else { el.textContent = 'starting…'; if (Date.now() - lastLoad > 3000) load(); }
+  else { el.textContent = 'starting…'; if (Date.now() - lastTry > 3000) load(); }
 }
 
 /* ---------- chart ---------- */
