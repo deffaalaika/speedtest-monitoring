@@ -38,5 +38,5 @@ chmod +x "$ROOT/scripts/maintenance.sh"
 sed -e "s#__WORKDIR__#$ROOT#g" "$ROOT/deploy/$MLABEL.plist.example" > "$MPLIST"
 reload_agent "$MLABEL" "$MPLIST"
 
-echo "Installed. Dashboard: http://localhost:$(grep -E '^PORT=' "$ROOT/.env" | cut -d= -f2 | grep . || echo 8765)"
+echo "Installed. Dashboard: http://localhost:$(sh "$ROOT/scripts/port.sh" "$ROOT/.env")"
 echo "Logs: $ROOT/data/app.log"

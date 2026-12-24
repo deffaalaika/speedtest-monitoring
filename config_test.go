@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -70,10 +72,40 @@ func TestEnvValue(t *testing.T) {
 		"#pass":               "#pass",
 		`"a # b"  # quoted`:   "a # b",
 		`'8765'`:              "8765",
+		`'it's'`:              "it's",
+		`'it's'	# quoted`:     "it's",
+		`"a"b"`:               `a"b`,
+		`"a"#b"`:              `a"#b`,
 		"a@example.com":       "a@example.com",
 	} {
 		if got := envValue(in); got != want {
 			t.Errorf("envValue(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The shell alias opens the port the app listens on, however the line in .env is written.
+func TestShellAliasReadsThePortLikeTheApp(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("no zsh")
+	}
+	root := t.TempDir()
+	if err := os.CopyFS(filepath.Join(root, "scripts"), os.DirFS("scripts")); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range []string{"PORT=9123", "PORT=9123   # dashboard", `PORT="9123" # dashboard`, "PORT = '9123'", "PORT=", "# PORT=9123", "MIN_UP=5"} {
+		if err := os.WriteFile(filepath.Join(root, ".env"), []byte(env+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PORT", "")
+		os.Unsetenv("PORT")
+		// nothing on this machine is asked, started or opened: these commands are stand-ins
+		out, err := exec.Command(zsh, "-fc", `lsof() { return 0 }; launchctl() { return 1 }; open() { echo "$1" }
+			source "$1"; speed-monitoring`, "zsh", filepath.Join(root, "scripts", "shell-alias.zsh")).CombinedOutput()
+		want := fmt.Sprintf("http://localhost:%d", loadEnvFile(t, env).Port)
+		if got := strings.TrimSpace(string(out)); err != nil || got != want {
+			t.Errorf("%s: opened %q (%v), want %s", env, got, err, want)
 		}
 	}
 }

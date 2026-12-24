@@ -47,12 +47,15 @@ const (
 )
 
 // envValue cleans the right-hand side of a .env line: surrounding quotes go, and so does a comment
-// after an unquoted value ("30   # minutes"). A # without a space before it belongs to the value.
+// after the value ("30   # minutes"). A # without a space before it belongs to the value, and so does a
+// quote in the middle of a quoted one ('it's').
 func envValue(s string) string {
 	t := strings.TrimSpace(s)
 	if t != "" && (t[0] == '"' || t[0] == '\'') {
-		if i := strings.IndexByte(t[1:], t[0]); i >= 0 {
-			return t[1 : i+1]
+		for i := 1; i < len(t); i++ {
+			if rest := t[i+1:]; t[i] == t[0] && (rest == "" || strings.HasPrefix(strings.TrimSpace(rest), "#") && strings.ContainsAny(rest[:1], " \t")) {
+				return t[1:i]
+			}
 		}
 	}
 	for _, c := range []string{" #", "\t#"} {
