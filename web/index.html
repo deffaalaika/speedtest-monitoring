@@ -74,11 +74,11 @@ th:first-child,td:first-child{text-align:left}
 td.srv{text-align:left;color:var(--mute);overflow:hidden;text-overflow:ellipsis;max-width:200px;padding-left:16px}
 th.srv{text-align:left;padding-left:16px}
 tr.bad td{color:var(--bad)} tr.sus td{color:var(--warn)} tr.mnt td{color:var(--faint)}
-.tag{font-size:12px;padding:1px 6px;border-radius:3px;border:1px solid currentColor}
+.tag{font-size:13px;padding:1px 6px;border-radius:3px;border:1px solid currentColor}
 .ev{list-style:none;margin:0;padding:0}
 .ev li{display:grid;grid-template-columns:78px 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
 .ev .tm{color:var(--faint)}
-.ev .anomaly,.ev .alert,.ev .reminder{color:var(--bad)} .ev .recovery{color:var(--good)} .ev .blip,.ev .suppressed{color:var(--warn)}
+.ev .anomaly,.ev .alert,.ev .reminder{color:var(--bad)} .ev .recovery{color:var(--good)} .ev .blip,.ev .suppressed,.ev .throttled,.ev .unconfirmed,.ev .undelivered{color:var(--warn)}
 .toolbar{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding-top:20px}
 .seg{display:inline-flex;gap:2px;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:3px;overflow:hidden;max-width:100%}
 .seg button{font:inherit;font-size:13px;color:var(--mute);background:transparent;border:0;border-radius:7px;padding:0 12px;height:30px;cursor:pointer;white-space:nowrap}
@@ -87,6 +87,7 @@ tr.bad td{color:var(--bad)} tr.sus td{color:var(--warn)} tr.mnt td{color:var(--f
 .hint{color:var(--faint);font-size:13px}
 .filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
 select{font:inherit;font-size:13px;color:var(--ink);background:var(--s1);border:1px solid var(--line2);border-radius:8px;padding:0 10px;height:34px;cursor:pointer;color-scheme:dark}
+@media(pointer:coarse){select{font-size:16px;height:38px}}   /* below 16px, iPhone Safari zooms the page in when a select is tapped */
 select:hover{background:var(--s2)}
 button:focus-visible,select:focus-visible{outline:2px solid color-mix(in oklab,var(--ink) 70%,transparent);outline-offset:2px}
 .pager{display:flex;align-items:center;gap:8px;padding-top:12px;font-size:13px;color:var(--mute)}
@@ -240,13 +241,15 @@ const $ = s => document.querySelector(s);
 const pad = n => String(n).padStart(2, '0');
 const hm = t => { const d = new Date(t * 1000); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 const dm = t => { const d = new Date(t * 1000); return d.getDate() + ' ' + MON[d.getMonth()] + ' ' + hm(t); };
+const when = t => new Date(t * 1000).toDateString() === new Date(D.now * 1000).toDateString() ? hm(t) : dm(t);   // the date only when it is not today
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const f = (v, d = 0) => v == null ? '–' : v.toFixed(d);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 
-let D = null, hoverTs = null, skew = 0, lastLoad = 0, loadTimer = null;
+let D = null, hoverTs = null, skew = 0, lastTry = 0, offline = false, loadTimer = null, pending = null;   // the newest load still waiting
+const LIMIT_MS = 15000;   // an unreachable machine never answers, so every request gives up
 
 // Range presets in hours. Only those within the server's retention (STORE_DAYS) are shown.
 const PRESETS = [[6, '6h'], [24, '24h'], [48, '48h'], [72, '3d'], [168, '7d'], [336, '14d'], [720, '30d']];
@@ -263,23 +266,40 @@ function buildRange() {
     rangeH = +b.dataset.h;
     try { localStorage.setItem('range', rangeH); } catch (e) {}
     pg.t.n = pg.e.n = 0;
+    buildRange();   // mark the choice now; the answer may be slow or never come
     load();
   });
 }
 
 async function load() {
+  const want = rangeH;
+  lastTry = Date.now();
+  const me = pending = {};
+  let d = null;
   try {
-    const r = await fetch('api/data' + (rangeH ? '?hours=' + rangeH : ''), {cache: 'no-store'});
-    D = await r.json();
+    const r = await fetch('api/data' + (want ? '?hours=' + want : ''), {cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS)});
+    if (r.ok) d = await r.json();
+  } catch (e) {}
+  if (pending === me) pending = null;
+  if (want !== rangeH) return;        // another range was chosen meanwhile, and its own request is under way
+  offline = !d;
+  if (d) {
+    D = d;
     rangeH = D.retention / 3600;      // what the server actually served (it clamps to what is stored)
-    skew = D.now - Date.now() / 1000;   // selisih jam server vs HP/browser
-    lastLoad = Date.now();
-    $('#off').style.display = 'none';
-    render();
-  } catch (e) { $('#off').style.display = 'block'; }
+    skew = D.now - Date.now() / 1000;   // server clock minus this device's clock
+  }
   clearTimeout(loadTimer);
-  const busy = D && (D.running || D.retest_at > D.now);
-  loadTimer = setTimeout(load, busy ? 4000 : 20000);   // lebih sering pas tes lagi jalan
+  const busy = !offline && (D.running || D.retest_at > D.now);
+  loadTimer = setTimeout(autoLoad, busy ? 4000 : 20000);   // more often while a test is running
+  $('#off').style.display = offline ? 'block' : 'none';
+  if (offline) { $('#dot').className = 'dot warn'; $('#state').textContent = 'Not responding'; $('#next').textContent = ''; }
+  else render();
+}
+
+// What the page asks on its own never piles up behind a request that is still waiting.
+function autoLoad() {
+  if (pending) loadTimer = setTimeout(autoLoad, 1000);
+  else load();
 }
 
 // Maintenance windows come from the ISP and are entered with the maint CLI. Times shown are local.
@@ -301,8 +321,8 @@ function maintBanner() {
 }
 
 function render() {
-  const rows = D.rows, last = rows[rows.length - 1];
-  const lastOk = [...rows].reverse().find(r => r.ok);
+  // The header is about now, so it uses the latest tests, whatever range the charts show.
+  const last = D.last, lastOk = D.last_ok;
   $('#plan').textContent = 'plan ' + D.plan + ' Mbps · every ' + Math.round(D.interval / 60) + ' min';
   $('#ttl').textContent = 'Speed (Mbps) · ' + rangeLabel(rangeH);
   buildRange();
@@ -311,12 +331,13 @@ function render() {
   const dot = $('#dot'); dot.className = 'dot';
   let txt = 'Normal';
   if (D.alert) { dot.classList.add('bad'); txt = 'Anomaly ongoing'; }
+  else if (D.stale) { dot.classList.add('warn'); txt = 'No test since ' + when(last.ts); }
   else if (last && !last.ok) { dot.classList.add('warn'); txt = 'Last test failed'; }
   else if (last && last.flag === 'suspect') { dot.classList.add('warn'); txt = 'Verifying'; }
   const mw = maintNow();
   if (!D.alert && mw) { dot.className = 'dot'; txt = 'Maintenance'; }
   if (D.running) { dot.classList.add('run'); txt = mw ? 'Testing (maintenance)…' : 'Testing…'; }
-  if (!rows.length && !D.running) txt = 'Waiting for first test';
+  if (!last && !D.running) txt = 'Waiting for first test';
   $('#state').textContent = txt;
 
   maintBanner();
@@ -332,7 +353,11 @@ function render() {
     $('#bPing').style.width = Math.min(100, lastOk.ping / 100 * 100) + '%';
     $('#sDown').textContent = Math.round(lastOk.down / D.plan * 100) + '% of plan' + (b ? ' · normal ' + f(b.down) : '');
     $('#sUp').textContent = Math.round(lastOk.up / D.plan * 100) + '% of plan' + (b ? ' · normal ' + f(b.up) : '');
-    $('#sPing').textContent = (b ? 'normal ' + f(b.ping) + ' ms · ' : '') + 'test ' + hm(lastOk.ts);
+    $('#sPing').textContent = (b ? 'normal ' + f(b.ping) + ' ms · ' : '') + 'test ' + when(lastOk.ts);
+  } else {
+    ['#vDown', '#vUp', '#vPing'].forEach(i => { $(i).firstChild.nodeValue = '–'; });
+    ['#bDown', '#bUp', '#bPing'].forEach(i => { $(i).style.width = 0; });
+    ['#sDown', '#sUp', '#sPing'].forEach(i => { $(i).textContent = last ? 'no successful test lately' : ''; });
   }
 
   // stats
@@ -363,7 +388,8 @@ function pager(el, p, total, fn) {
 async function loadTests() {
   try {
     const p = pg.t, q = new URLSearchParams({limit: p.size, offset: p.n * p.size, hours: rangeH || '', status: $('#fStatus').value, sort: $('#fSort').value});
-    const r = await (await fetch('api/tests?' + q, {cache: 'no-store'})).json();
+    const r = await (await fetch('api/tests?' + q, {cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS)})).json();
+    if (q.get('hours') !== String(rangeH || '')) return;   // another range was chosen meanwhile
     const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
     if (p.n > last) { p.n = last; return loadTests(); }   // data terhapus (prune) -> mundur ke halaman valid
     $('#rows').innerHTML = r.rows.map(t => {
@@ -380,10 +406,11 @@ async function loadTests() {
 async function loadEvents() {
   try {
     const p = pg.e, q = new URLSearchParams({limit: p.size, offset: p.n * p.size, hours: rangeH || ''});
-    const r = await (await fetch('api/events?' + q, {cache: 'no-store'})).json();
+    const r = await (await fetch('api/events?' + q, {cache: 'no-store', signal: AbortSignal.timeout(LIMIT_MS)})).json();
+    if (q.get('hours') !== String(rangeH || '')) return;   // another range was chosen meanwhile
     const last = Math.max(0, Math.ceil(r.total / p.size) - 1);
     if (p.n > last) { p.n = last; return loadEvents(); }
-    const L = {anomaly:'Anomaly', alert:'Alert', reminder:'Reminder', recovery:'Recovered', blip:'Blip', suppressed:'Held back'};
+    const L = {anomaly:'Anomaly', alert:'Alert', reminder:'Reminder', recovery:'Recovered', blip:'Blip', suppressed:'Held back', throttled:'Rate limited', fallback:'Fallback', maintenance:'Maintenance', unconfirmed:'Not confirmed', undelivered:'Not sent'};
     $('#events').innerHTML = r.rows.length ? r.rows.map(e =>
       `<li><span class="tm mono">${dm(e.ts)}</span><span class="${e.kind}"><b style="font-weight:600">${L[e.kind] || e.kind}</b> <span style="color:var(--mute)">${esc(e.msg)}</span></span></li>`).join('')
       : '<li class="empty" style="display:block">No events in this range. All good.</li>';
@@ -392,13 +419,13 @@ async function loadEvents() {
 }
 
 function tickNext() {
-  if (!D) return;
+  if (!D || offline) return;   // load() keeps trying
   const el = $('#next'), now = Date.now() / 1000 + skew;
   if (D.running) { el.textContent = 'test running…'; return; }
   if (D.retest_at > now) { el.textContent = 'confirming · retest in ' + mmss(D.retest_at - now); return; }
   const s = D.next_run - now;
   if (s > 0) el.textContent = 'next test in ' + mmss(s);
-  else { el.textContent = 'starting…'; if (Date.now() - lastLoad > 3000) load(); }
+  else { el.textContent = 'starting…'; if (!pending && Date.now() - lastTry > 3000) load(); }
 }
 
 /* ---------- chart ---------- */
@@ -424,7 +451,7 @@ function chart(canvas, series, o) {
   const step = niceStep(max * 1.05, o.ticks), ymax = Math.ceil(max * 1.05 / step) * step;
   const Y = v => T + (1 - v / ymax) * (H - T - B);
 
-  c.font = '12px ' + css('--sans'); c.textBaseline = 'middle';
+  c.font = '13px ' + css('--sans'); c.textBaseline = 'middle';
   c.strokeStyle = css('--line'); c.fillStyle = css('--faint'); c.lineWidth = 1;
   c.textAlign = 'right';
   for (let v = 0; v <= ymax + 1e-6; v += step) {
@@ -471,24 +498,24 @@ function chart(canvas, series, o) {
   });
   // series
   const gap = D.interval * 2.6;
+  const joined = (a, b) => !!(a && b && a.ok && b.ok && b.ts - a.ts < gap);   // a line connects these two
+  const dots = rows.map((r, i) => rows.length < 70 || !joined(rows[i - 1], r) && !joined(r, rows[i + 1]));   // a lone result has no line, only its dot shows it
   series.forEach(s => {
     const col = css(s.color);
     c.strokeStyle = col; c.lineWidth = rows.length > 400 ? 1.25 : 1.75; c.lineJoin = 'round'; c.beginPath();
-    let prev = null;
-    rows.forEach(r => {
-      if (!r.ok) { prev = null; return; }
-      const x = X(r.ts), y = Y(r[s.k]);
-      if (prev && r.ts - prev < gap) c.lineTo(x, y); else c.moveTo(x, y);
-      prev = r.ts;
-    });
-    c.stroke();
-    rows.forEach(r => {
+    rows.forEach((r, i) => {
       if (!r.ok) return;
       const x = X(r.ts), y = Y(r[s.k]);
-      if (!o.marks) { if (rows.length < 70) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); } }
+      if (joined(rows[i - 1], r)) c.lineTo(x, y); else c.moveTo(x, y);
+    });
+    c.stroke();
+    rows.forEach((r, i) => {
+      if (!r.ok) return;
+      const x = X(r.ts), y = Y(r[s.k]);
+      if (!o.marks) { if (dots[i]) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); } }
       else if (r.flag === 'anomaly') { c.fillStyle = css('--bad'); c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); }
       else if (r.flag === 'suspect') { c.strokeStyle = css('--warn'); c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 3.5, 0, 7); c.stroke(); }
-      else if (rows.length < 70) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); }
+      else if (dots[i]) { c.fillStyle = col; c.beginPath(); c.arc(x, y, 1.8, 0, 7); c.fill(); }
     });
   });
   // gagal = tanda merah di dasar
